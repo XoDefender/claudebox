@@ -14,6 +14,11 @@ claudebox_harden() {
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
+# Соединение уснувшего или пропавшего компьютера закрывается через 3 минуты
+# (иначе туннель к браузеру на сервере держится часами). Сессии в tmux
+# от этого не прерываются.
+ClientAliveInterval 30
+ClientAliveCountMax 6
 CONF
 	mv "$conf.tmp" "$conf"
 	if ! grep -Eq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config; then

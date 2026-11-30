@@ -10,6 +10,8 @@
 #   claudebox-browser running               код 0, если работает
 #   claudebox-browser open URL_В_КОДИРОВКЕ  открыть вкладку
 #   claudebox-browser tabs                  адреса вкладок (JSON отладочного интерфейса)
+#   claudebox-browser watch                 сторож (его запускает start): браузер,
+#                                           к которому долго нет подключений, останавливается
 set -euo pipefail
 
 NAME=claudebox-browser
@@ -20,6 +22,40 @@ CDP=9222
 # Меняется настройка контейнера — меняется метка, и контейнер пересоздаётся
 # (профиль в $DATA остаётся).
 CONF_VERSION=1
+
+# Сторож останавливает браузер, к которому IDLE секунд нет ни одного
+# подключения: вкладку закрыли, ноутбук уснул, связь оборвалась. Пока вкладка
+# открыта, её соединение через туннель держится, и браузер работает.
+GRACE="${CLAUDEBOX_BROWSER_GRACE:-120}"
+IDLE="${CLAUDEBOX_BROWSER_IDLE:-180}"
+STEP=15
+
+running() {
+	[ "$(docker container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" = true ]
+}
+
+watch() {
+	command -v ss >/dev/null 2>&1 || exit 0
+	mkdir -p "$DATA"
+	if command -v flock >/dev/null 2>&1; then
+		exec 8>"$DATA/.watch.lock"
+		flock -n 8 || exit 0 # сторож уже есть
+	fi
+	sleep "$GRACE"
+	local idle=0
+	while running; do
+		if [ -n "$(ss -Htn state established "( dport = :$PORT or sport = :$PORT )" 2>/dev/null)" ]; then
+			idle=0
+		else
+			idle=$((idle + STEP))
+		fi
+		if [ "$idle" -ge "$IDLE" ]; then
+			docker stop -t 5 "$NAME" >/dev/null 2>&1 || true
+			exit 0
+		fi
+		sleep "$STEP" || true
+	done
+}
 
 cdp() {
 	# Отладочный интерфейс доступен только изнутри контейнера.
@@ -50,7 +86,7 @@ case "${1:-}" in
 			"$IMAGE" >/dev/null
 		;;
 	start)
-		if [ "$(docker container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" != true ]; then
+		if ! running; then
 			# Замок профиля от прошлого запуска, остановленного не до конца.
 			rm -f "$DATA/chromium-profile/Singleton"* 2>/dev/null || true
 			docker start "$NAME" >/dev/null
@@ -58,6 +94,12 @@ case "${1:-}" in
 		for _ in $(seq 1 120); do
 			code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)"
 			if [ "$code" = 200 ] && cdp "curl -fsS http://127.0.0.1:$CDP/json/version" >/dev/null; then
+				# Сторож живёт отдельно от сеанса SSH, который запустил браузер.
+				if command -v setsid >/dev/null 2>&1; then
+					setsid "$0" watch </dev/null >/dev/null 2>&1 &
+				else
+					nohup "$0" watch </dev/null >/dev/null 2>&1 &
+				fi
 				echo ready
 				exit 0
 			fi
@@ -70,7 +112,10 @@ case "${1:-}" in
 		docker stop -t 5 "$NAME" >/dev/null 2>&1 || true
 		;;
 	running)
-		[ "$(docker container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" = true ]
+		running
+		;;
+	watch)
+		watch
 		;;
 	open)
 		url="${2:?адрес}"
@@ -81,7 +126,7 @@ case "${1:-}" in
 		cdp "curl -fsS http://127.0.0.1:$CDP/json/list"
 		;;
 	*)
-		echo "claudebox-browser: ensure|start|stop|running|open|tabs" >&2
+		echo "claudebox-browser: ensure|start|stop|running|open|tabs|watch" >&2
 		exit 2
 		;;
 esac
