@@ -20,8 +20,6 @@ func New() Desktop {
 	return other{home: home}
 }
 
-func (other) Name() string { return "linux" }
-
 func (other) FindCode() (string, bool) {
 	p, err := exec.LookPath("code")
 	return p, err == nil
@@ -51,7 +49,7 @@ func (other) PickFolder(prompt string) (string, error) {
 func (other) OpenURL(url string) error { return exec.Command("xdg-open", url).Start() }
 
 func (other) OpenTerminal(title, remoteCmd string) error {
-	return exec.Command("x-terminal-emulator", "-T", title, "-e", "ssh", "-t", "claudebox", remoteCmd).Start()
+	return exec.Command("x-terminal-emulator", "-T", title, "-e", "ssh", "-t", sshAlias, remoteCmd).Start()
 }
 
 func (other) SSHClient() (string, bool) {

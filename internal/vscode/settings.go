@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/tailscale/hujson"
+
+	"claudebox/internal/sshkeys"
 )
 
 const (
@@ -21,7 +23,7 @@ const (
 	// ClaudeCode — расширение Claude Code (ставится на сервер).
 	ClaudeCode = "anthropic.claude-code"
 	// HostAlias — имя сервера в ~/.ssh/config.
-	HostAlias = "claudebox"
+	HostAlias = sshkeys.Alias
 	// SessionProfile — имя профиля терминала долгой задачи.
 	SessionProfile = "Claude — долгая задача"
 )

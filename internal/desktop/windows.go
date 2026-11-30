@@ -21,8 +21,6 @@ type windows struct{}
 // New — рабочий стол этой системы.
 func New() Desktop { return windows{} }
 
-func (windows) Name() string { return "windows" }
-
 func (windows) FindCode() (string, bool) {
 	var cands []string
 	if la := os.Getenv("LOCALAPPDATA"); la != "" {
@@ -74,30 +72,49 @@ func (windows) CodeSettingsPath() string {
 	return filepath.Join(os.Getenv("APPDATA"), "Code", "User", "settings.json")
 }
 
-// RunCode запускает code.cmd. Каждый аргумент — в двойных кавычках: внутри
-// них знаки cmd.exe (& | < > ^) не работают.
+// RunCode запускает VS Code так же, как его code.cmd: Code.exe в режиме
+// Node с cli.js, — без cmd.exe. Аргументы (в том числе пути с сервера) идут
+// процессу как есть: в cmd.exe знаки % и ! раскрывались бы даже в кавычках.
 func (windows) RunCode(ctx context.Context, cli string, args ...string) (string, error) {
-	parts := []string{`"` + cli + `"`}
-	for _, a := range args {
-		if strings.ContainsRune(a, '"') {
-			return "", fmt.Errorf("в аргументе кавычка: %s", a)
+	var cmd *exec.Cmd
+	if exe, js, ok := codeElectron(cli); ok {
+		cmd = exec.CommandContext(ctx, exe, append([]string{js}, args...)...)
+		cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "VSCODE_DEV=")
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	} else {
+		// Неизвестное устройство папки VS Code — через code.cmd. Каждый
+		// аргумент в двойных кавычках; знаки, которые cmd.exe раскрывает и
+		// внутри кавычек, не пропускаются.
+		parts := []string{`"` + cli + `"`}
+		for _, a := range args {
+			if strings.ContainsAny(a, "\"%!\r\n") {
+				return "", fmt.Errorf("в аргументе для VS Code недопустимый знак: %s", a)
+			}
+			parts = append(parts, `"`+a+`"`)
 		}
-		parts = append(parts, `"`+a+`"`)
-	}
-	comspec := os.Getenv("ComSpec")
-	if comspec == "" {
-		comspec = `C:\Windows\System32\cmd.exe`
-	}
-	cmd := exec.CommandContext(ctx, comspec)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CmdLine:    `"` + comspec + `" /d /s /c "` + strings.Join(parts, " ") + `"`,
-		HideWindow: true,
+		comspec := os.Getenv("ComSpec")
+		if comspec == "" {
+			comspec = `C:\Windows\System32\cmd.exe`
+		}
+		cmd = exec.CommandContext(ctx, comspec)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			CmdLine:    `"` + comspec + `" /d /s /v:off /c "` + strings.Join(parts, " ") + `"`,
+			HideWindow: true,
+		}
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("code %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
+}
+
+// codeElectron — Code.exe и cli.js рядом с bin\code.cmd.
+func codeElectron(cli string) (exe, js string, ok bool) {
+	root := filepath.Dir(filepath.Dir(cli))
+	exe = filepath.Join(root, "Code.exe")
+	js = filepath.Join(root, "resources", "app", "out", "cli.js")
+	return exe, js, exists(exe) && exists(js)
 }
 
 // encodedPS — скрипт PowerShell для -EncodedCommand (UTF-16LE в base64):
@@ -145,9 +162,11 @@ func (w windows) OpenTerminal(title, remoteCmd string) error {
 		ssh = "ssh"
 	}
 	if wt, err := exec.LookPath("wt.exe"); err == nil {
-		return exec.Command(wt, "-w", "new", "new-tab", "--title", title, ssh, "-t", "claudebox", remoteCmd).Start()
+		// «;» Windows Terminal считает разделителем своих команд даже в кавычках.
+		title = strings.ReplaceAll(title, ";", ",")
+		return exec.Command(wt, "-w", "new", "new-tab", "--title", title, ssh, "-t", sshAlias, remoteCmd).Start()
 	}
-	script := "$Host.UI.RawUI.WindowTitle = " + psString(title) + "\n& " + psString(ssh) + " -t claudebox " + psString(remoteCmd)
+	script := "$Host.UI.RawUI.WindowTitle = " + psString(title) + "\n& " + psString(ssh) + " -t " + sshAlias + " " + psString(remoteCmd)
 	return exec.Command("cmd.exe", "/c", "start", "", "powershell.exe", "-NoExit", "-NoProfile", "-EncodedCommand", encodedPS(script)).Start()
 }
 

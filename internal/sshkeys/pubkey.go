@@ -9,12 +9,12 @@ import (
 )
 
 var allowedTypes = map[string]bool{
-	ssh.KeyAlgoED25519:   true,
-	ssh.KeyAlgoRSA:       true,
-	ssh.KeyAlgoECDSA256:  true,
-	ssh.KeyAlgoECDSA384:  true,
-	ssh.KeyAlgoECDSA521:  true,
-	ssh.KeyAlgoSKED25519: true,
+	ssh.KeyAlgoED25519:    true,
+	ssh.KeyAlgoRSA:        true,
+	ssh.KeyAlgoECDSA256:   true,
+	ssh.KeyAlgoECDSA384:   true,
+	ssh.KeyAlgoECDSA521:   true,
+	ssh.KeyAlgoSKED25519:  true,
 	ssh.KeyAlgoSKECDSA256: true,
 }
 

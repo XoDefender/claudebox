@@ -127,8 +127,8 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 		return nil, err
 	}
 	if cfg.Addr != "" && cfg.Addr != addr {
-		if !ui.Confirm(fmt.Sprintf("Этот компьютер подключён к серверу %s. Переключить его на %s?", hostOf(cfg.Addr), hostOf(addr))) {
-			return nil, &Problem{What: "Настройка отменена: компьютер остаётся подключённым к " + hostOf(cfg.Addr)}
+		if !ui.Confirm(fmt.Sprintf("Этот компьютер подключён к серверу %s. Переключить его на %s?", HostOf(cfg.Addr), HostOf(addr))) {
+			return nil, &Problem{What: "Настройка отменена: компьютер остаётся подключённым к " + HostOf(cfg.Addr)}
 		}
 		cfg = config.Config{}
 	}
@@ -161,7 +161,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 
 	// Вход как dev по ключу — заново: так dev уже в группе docker.
 	conn.Close()
-	dev, err := o.DialSSH(ctx, server.DialOptions{Addr: addr, User: "dev", Signer: key.Signer, HostKey: mustHostKey(cfg.HostKey)})
+	dev, err := o.DialSSH(ctx, server.DialOptions{Addr: addr, User: "dev", Signer: key.Signer, HostKey: savedHostKey(cfg.HostKey)})
 	if err != nil {
 		return nil, problem("Не удалось войти на сервер как dev по ключу claudebox — вход по паролю оставлен рабочим",
 			"запусти claudebox setup ещё раз; если повторится — пришли в чат курса подробности ниже", err)
@@ -186,7 +186,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	}
 	if os.Getenv("CLAUDEBOX_SKIP_BROWSER") == "1" {
 		ui.Note("Браузер на сервере не готовлю (CLAUDEBOX_SKIP_BROWSER=1)")
-	} else if out, err := server.Output(ctx, conn, `"$HOME/.claudebox/bin/claudebox-browser" ensure `+server.Quote(o.serverTZ(ctx, conn))); err != nil {
+	} else if out, err := server.Output(ctx, conn, browserHelper+` ensure `+server.Quote(o.serverTZ(ctx, conn))); err != nil {
 		ui.Warn("Браузер на сервере пока не готов — он создастся при первом открытии. " + strings.TrimSpace(out))
 		fmt.Fprintln(logf, "browser ensure:", err)
 	} else {
@@ -208,7 +208,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 		if err != nil {
 			ui.Warn("Настройка Claude не перенесена: " + err.Error() + ". Перенести позже: claudebox → «Перенести настройку Claude».")
 		} else {
-			reportSync(ui, sr)
+			ReportSync(ui, sr)
 		}
 	} else {
 		ui.Info("Второй компьютер свою настройку Claude сам не переносит, чтобы не затереть серверную более старой копией. Перенести: claudebox → «Перенести настройку Claude».")
@@ -219,7 +219,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	st := o.authState(ctx, conn)
 	if st.LoggedIn {
 		res.LoggedIn, res.Account = true, st.Email
-		ui.Info("Claude на сервере уже вошёл" + accountSuffix(st.Email) + " — повторный вход не нужен")
+		ui.Info("Claude на сервере уже вошёл" + AccountSuffix(st.Email) + " — повторный вход не нужен")
 	} else {
 		lctx, cancel := ui.Interruptible(ctx)
 		lr, err := o.Login(lctx, conn, ui)
@@ -239,7 +239,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 			ui.Warn("Остальная установка продолжается. Войти можно позже: claudebox → «Войти в Claude» (или claudebox login).")
 		} else {
 			res.LoggedIn, res.Account = true, lr.Email
-			ui.Info("Claude Code на сервере вошёл" + accountSuffix(lr.Email))
+			ui.Info("Claude Code на сервере вошёл" + AccountSuffix(lr.Email))
 		}
 	}
 
@@ -262,7 +262,8 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	return res, nil
 }
 
-func accountSuffix(email string) string {
+// AccountSuffix — « (почта)» после сообщения о входе, если почта известна.
+func AccountSuffix(email string) string {
 	if email == "" {
 		return ""
 	}
@@ -274,7 +275,7 @@ func accountSuffix(email string) string {
 // другим компьютером: показываем ключ этого компьютера и ждём, пока его
 // добавят. primary — вход был по паролю root (первый компьютер).
 func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key, cfg *config.Config, ui SetupUI) (server.Server, bool, error) {
-	hostKey := mustHostKey(cfg.HostKey)
+	hostKey := savedHostKey(cfg.HostKey)
 	seen := func(k ssh.PublicKey) {
 		if hostKey == nil {
 			hostKey = k
@@ -291,28 +292,25 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 	}
 
 	// Повторная настройка: dev или root уже пускают по ключу.
-	var lastErr error
 	for _, user := range []string{"dev", "root"} {
 		srv, err := dial(user, "", true)
 		if err == nil {
-			ui.Info("Вошёл на сервер " + hostOf(addr) + " по ключу claudebox (" + user + ")")
+			ui.Info("Вошёл на сервер " + HostOf(addr) + " по ключу claudebox (" + user + ")")
 			return srv, false, nil
 		}
-		lastErr = err
 		var auth *server.AuthError
 		if !errors.As(err, &auth) {
 			return nil, false, explainDial(addr, err)
 		}
 	}
-	_ = lastErr
 
-	pw, err := ui.AskPassword(hostOf(addr))
+	pw, err := ui.AskPassword(HostOf(addr))
 	if err != nil {
 		return nil, false, err
 	}
 	srv, err := dial("root", pw, false)
 	if err == nil {
-		ui.Info("Вошёл на сервер " + hostOf(addr) + " как root по паролю")
+		ui.Info("Вошёл на сервер " + HostOf(addr) + " как root по паролю")
 		return srv, true, nil
 	}
 	var auth *server.AuthError
@@ -407,15 +405,15 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 	}
 	var home, unsupported, unsupportedArch string
 	stepNotes := map[string]string{
-		"packages":       "ставлю пакеты системы",
-		"docker":         "ставлю Docker",
-		"node":           "ставлю Node.js",
-		"swap":           "проверяю подкачку",
-		"user":           "завожу пользователя dev",
+		"packages":        "ставлю пакеты системы",
+		"docker":          "ставлю Docker",
+		"node":            "ставлю Node.js",
+		"swap":            "проверяю подкачку",
+		"user":            "завожу пользователя dev",
 		"docker-loopback": "закрываю порты контейнеров от интернета",
-		"firewall":       "настраиваю файрвол",
-		"browser-image":  "скачиваю браузер для сервера (около 1–2 ГБ)",
-		"wait-previous":  "на сервере ещё идёт прежняя настройка — жду её",
+		"firewall":        "настраиваю файрвол",
+		"browser-image":   "скачиваю браузер для сервера (около 1–2 ГБ)",
+		"wait-previous":   "на сервере ещё идёт прежняя настройка — жду её",
 	}
 	ev := &events{
 		log: func(l string) { fmt.Fprintln(logf, l) },
@@ -456,18 +454,13 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 		},
 	}
 	err := runDetachedRoot(ctx, conn, scripts.ServerSetup, env, ev)
+	// Скрипт проверяет систему ещё раз сам (preflight мог не увидеть её
+	// целиком): тот же отказ, те же слова.
 	if unsupported != "" {
-		return "", &Problem{
-			What:   "На сервере не Ubuntu/Debian (" + unsupported + ") — переустанови его на Ubuntu 24.04 в панели провайдера",
-			Do:     "поддерживаются Ubuntu 22.04/24.04 и Debian 12/13; на сервере ничего не изменено",
-			Detail: unsupported,
-		}
+		return "", CheckOS(OSInfo{Pretty: unsupported, Arch: "x86_64"})
 	}
 	if unsupportedArch != "" {
-		return "", &Problem{
-			What: "Процессор сервера (" + unsupportedArch + ") не поддерживается — нужен x86_64 или arm64",
-			Do:   "выбери у провайдера обычный сервер x86_64; на сервере ничего не изменено",
-		}
+		return "", CheckOS(OSInfo{ID: "ubuntu", Version: "24.04", Arch: unsupportedArch})
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -514,19 +507,24 @@ func capitalize(s string) string {
 	return strings.ToUpper(string(r[0])) + string(r[1:])
 }
 
-// runAsRoot выполняет скрипт от root: напрямую, если вошли как root, иначе
-// через sudo (у dev он без пароля).
-func runAsRoot(ctx context.Context, conn server.Server, script string, env map[string]string, ev *events) error {
+// envAssignments — «имя=значение» для bash, по порядку имён.
+func envAssignments(env map[string]string) []string {
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var envs []string
+	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		envs = append(envs, k+"="+server.Quote(env[k]))
+		out = append(out, k+"="+server.Quote(env[k]))
 	}
-	cmd := strings.TrimSpace(strings.Join(envs, " ") + " bash -s")
+	return out
+}
+
+// runAsRoot выполняет скрипт от root: напрямую, если вошли как root, иначе
+// через sudo (у dev он без пароля).
+func runAsRoot(ctx context.Context, conn server.Server, script string, env map[string]string, ev *events) error {
+	cmd := strings.TrimSpace(strings.Join(envAssignments(env), " ") + " bash -s")
 	if conn.User() != "root" {
 		cmd = "sudo -n env " + cmd
 	}
@@ -538,14 +536,9 @@ func runAsRoot(ctx context.Context, conn server.Server, script string, env map[s
 // runDetachedRoot выполняет скрипт настройки от root отдельно от сеанса SSH
 // (run-detached.sh): обрыв связи не прерывает установку пакетов на середине.
 func runDetachedRoot(ctx context.Context, conn server.Server, script string, env map[string]string, ev *events) error {
-	keys := make([]string, 0, len(env))
-	for k := range env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var exports []string
-	for _, k := range keys {
-		exports = append(exports, "export "+k+"="+server.Quote(env[k]))
+	exports := envAssignments(env)
+	for i := range exports {
+		exports[i] = "export " + exports[i]
 	}
 	runner := "CLAUDEBOX_ENV=" + server.Quote(strings.Join(exports, "\n")) + " bash -c " + server.Quote(scripts.RunDetached)
 	if conn.User() != "root" {
@@ -561,7 +554,7 @@ func runDetachedRoot(ctx context.Context, conn server.Server, script string, env
 func (o *Ops) writeLocalSSH(ctx context.Context, conn server.Server, cfg *config.Config, ui UI) error {
 	out, _ := server.Output(ctx, conn, `cat /etc/ssh/ssh_host_*_key.pub 2>/dev/null || true`)
 	keys := sshkeys.ParseHostKeys(out)
-	if known := mustHostKey(cfg.HostKey); known != nil {
+	if known := savedHostKey(cfg.HostKey); known != nil {
 		found := false
 		for _, k := range keys {
 			if string(k.Marshal()) == string(known.Marshal()) {
@@ -639,13 +632,13 @@ func (o *Ops) SystemSSHWorks(ctx context.Context) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "claudebox", "true")
+	cmd := exec.CommandContext(cctx, ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", sshkeys.Alias, "true")
 	hideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return &Problem{
 			What:   "Команда «ssh claudebox» на компьютере не входит на сервер",
-			Do:     "запусти claudebox check; подробности ниже",
+			Do:     "запусти claudebox setup — он перепишет вход и ключ; если не поможет, пришли подробности ниже в чат курса",
 			Detail: strings.TrimSpace(string(out)) + "\n" + err.Error(),
 		}
 	}

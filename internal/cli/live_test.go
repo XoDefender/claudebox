@@ -25,7 +25,9 @@ func (d *smokeDesktop) FindCode() (string, bool) { return "code", true }
 func (d *smokeDesktop) InstallCode(context.Context, func(int64, int64)) (string, error) {
 	return "code", nil
 }
-func (d *smokeDesktop) CodeSettingsPath() string { return filepath.Join(os.TempDir(), "claudebox-smoke-settings.json") }
+func (d *smokeDesktop) CodeSettingsPath() string {
+	return filepath.Join(os.TempDir(), "claudebox-smoke-settings.json")
+}
 func (d *smokeDesktop) RunCode(_ context.Context, _ string, args ...string) (string, error) {
 	d.calls = append(d.calls, "code "+strings.Join(args, " "))
 	return "ms-vscode-remote.remote-ssh\n", nil
@@ -38,7 +40,6 @@ func (d *smokeDesktop) OpenTerminal(title, cmd string) error {
 }
 func (d *smokeDesktop) SSHClient() (string, bool) { return "", false }
 func (d *smokeDesktop) Git() (string, bool)       { return "", false }
-func (d *smokeDesktop) Name() string               { return "smoke" }
 
 func TestLiveCommands(t *testing.T) {
 	comp := os.Getenv("CLAUDEBOX_SMOKE_COMPUTER")

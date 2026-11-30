@@ -34,7 +34,7 @@ echo "@@added"`
 	if err != nil {
 		return false, "", err
 	}
-	return strings.Contains(out, "@@added"), norm, nil
+	return hasEvent(out, "added"), norm, nil
 }
 
 // ComputerKey проверяет строку с ключом нового компьютера (до подключения к

@@ -30,12 +30,3 @@ type SetupUI interface {
 	// прерывая всю установку: так прерывается ожидание входа в Claude.
 	Interruptible(ctx context.Context) (context.Context, context.CancelFunc)
 }
-
-// NopUI — UI, который ничего не показывает (тесты, агент).
-type NopUI struct{}
-
-func (NopUI) Step(int, int, string)          {}
-func (NopUI) Info(string)                    {}
-func (NopUI) Warn(string)                    {}
-func (NopUI) Note(string)                    {}
-func (NopUI) Progress(string, int64, int64) {}

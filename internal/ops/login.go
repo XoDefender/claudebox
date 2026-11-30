@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -25,13 +24,6 @@ var (
 type LoginResult struct {
 	Email string
 }
-
-// RegionBlockedError — Claude не пускает адрес сервера.
-type RegionBlockedError struct {
-	Reason string // region / cloudflare
-}
-
-func (e *RegionBlockedError) Error() string { return reachMessage(e.Reason) }
 
 func reachMessage(reason string) string {
 	switch reason {
@@ -218,7 +210,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	if err != nil {
 		return nil, err
 	}
-	if _, err := server.Output(ctx, srv, `"$HOME/.claudebox/bin/claudebox-browser" open `+server.Quote(url.QueryEscape(loginURL))); err != nil {
+	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(loginURL))); err != nil {
 		return nil, problem("Не удалось открыть страницу входа в браузере сервера", "повтори: claudebox login", err)
 	}
 	if err := o.Desktop.OpenURL(b.URL); err != nil {
@@ -280,7 +272,7 @@ func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
 func waitCallback(ctx context.Context, srv server.Server) (Callback, error) {
 	deadline := time.Now().Add(loginUserWait)
 	for time.Now().Before(deadline) {
-		out, _ := server.Output(ctx, srv, `"$HOME/.claudebox/bin/claudebox-browser" tabs 2>/dev/null || true`)
+		out, _ := server.Output(ctx, srv, browserHelper+` tabs 2>/dev/null || true`)
 		if cb, ok := FindCallback([]byte(out)); ok {
 			return cb, nil
 		}
@@ -303,10 +295,4 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
-}
-
-// IsRegionBlocked — ошибка значит, что Claude не пускает адрес сервера.
-func IsRegionBlocked(err error) bool {
-	var r *RegionBlockedError
-	return errors.As(err, &r)
 }

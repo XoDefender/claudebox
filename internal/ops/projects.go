@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"claudebox/internal/server"
+	"claudebox/internal/sshkeys"
 	"claudebox/internal/vscode"
 )
 
@@ -87,7 +88,7 @@ func (o *Ops) SessionName(ctx context.Context, srv server.Server, folder string)
 	if err := ensureHelpers(ctx, srv); err != nil {
 		return "", err
 	}
-	out, err := server.Output(ctx, srv, `"$HOME/.claudebox/bin/claudebox-session" --name `+server.Quote(folder))
+	out, err := server.Output(ctx, srv, sessionHelper+` --name `+server.Quote(folder))
 	if err != nil {
 		return "", err
 	}
@@ -97,7 +98,7 @@ func (o *Ops) SessionName(ctx context.Context, srv server.Server, folder string)
 // SessionCommand — команда на сервере, которая подключает к сессии проекта.
 // Имя — в base64: так его не исказят оболочки компьютера и сервера.
 func SessionCommand(project string) string {
-	return "~/.claudebox/bin/claudebox-session --b64 " + base64.StdEncoding.EncodeToString([]byte(project))
+	return sessionHelper + " --b64 " + base64.StdEncoding.EncodeToString([]byte(project))
 }
 
 // LongTask открывает системный терминал с Claude в сессии проекта на сервере.
@@ -117,7 +118,7 @@ func (o *Ops) LongTask(ctx context.Context, srv server.Server, project string) (
 		}
 	}
 	if err := o.Desktop.OpenTerminal("Claude — "+project, SessionCommand(project)); err != nil {
-		return "", problem("Не удалось открыть терминал", "открой терминал сам и выполни: ssh -t claudebox '"+SessionCommand(project)+"'", err)
+		return "", problem("Не удалось открыть терминал", "открой терминал сам и выполни: ssh -t "+sshkeys.Alias+" '"+SessionCommand(project)+"'", err)
 	}
 	return name, nil
 }

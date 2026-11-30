@@ -20,6 +20,7 @@ import (
 
 	"claudebox/internal/config"
 	"claudebox/internal/desktop"
+	"claudebox/internal/pack"
 	"claudebox/internal/scripts"
 	"claudebox/internal/server"
 	"claudebox/internal/sshkeys"
@@ -125,14 +126,16 @@ func (o *Ops) connectSSH(ctx context.Context) (server.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv, err := o.DialSSH(ctx, server.DialOptions{Addr: cfg.Addr, User: "dev", Signer: key.Signer, HostKey: mustHostKey(cfg.HostKey)})
+	srv, err := o.DialSSH(ctx, server.DialOptions{Addr: cfg.Addr, User: "dev", Signer: key.Signer, HostKey: savedHostKey(cfg.HostKey)})
 	if err != nil {
 		return nil, explainDial(cfg.Addr, err)
 	}
 	return srv, nil
 }
 
-func mustHostKey(s string) ssh.PublicKey {
+// savedHostKey — запомненный отпечаток сервера; nil — его ещё нет (или
+// запись испорчена), и первый вход запомнит отпечаток заново.
+func savedHostKey(s string) ssh.PublicKey {
 	if s == "" {
 		return nil
 	}
@@ -145,7 +148,7 @@ func mustHostKey(s string) ssh.PublicKey {
 
 // explainDial переводит ошибку входа в слова для ученика.
 func explainDial(addr string, err error) error {
-	host := hostOf(addr)
+	host := HostOf(addr)
 	var un *server.UnreachableError
 	var auth *server.AuthError
 	var hk *server.HostKeyChangedError
@@ -163,8 +166,8 @@ func explainDial(addr string, err error) error {
 	return err
 }
 
-// hostOf — адрес сервера для сообщений: без порта, если порт 22.
-func hostOf(addr string) string {
+// HostOf — адрес сервера для сообщений: без порта, если порт 22.
+func HostOf(addr string) string {
 	h, p, err := net.SplitHostPort(addr)
 	if err != nil {
 		return addr
@@ -190,6 +193,14 @@ func remoteHome(ctx context.Context, srv server.Server) (string, error) {
 
 // SessionPath — вспомогательная команда долгой задачи на сервере.
 func SessionPath(home string) string { return home + "/.claudebox/bin/claudebox-session" }
+
+// Помощники claudebox на сервере — для команд, которые выполняет оболочка
+// (тильду раскрывает она). Без кавычек: команда долгой задачи проходит ещё
+// и через командную строку терминала Windows.
+const (
+	browserHelper = `~/.claudebox/bin/claudebox-browser`
+	sessionHelper = `~/.claudebox/bin/claudebox-session`
+)
 
 // ensureHelpers кладёт вспомогательные команды в ~/.claudebox/bin и
 // настройки tmux, если на сервере их нет или они другой версии.
@@ -262,6 +273,33 @@ func replaceBlock(text, begin, end, block string) string {
 		text += "\n"
 	}
 	return text + block
+}
+
+// hasEvent — есть ли в выводе скрипта строка «@@name» (с аргументом или без).
+func hasEvent(out, name string) bool {
+	found := false
+	e := &events{on: func(n, _ string) { found = found || n == name }}
+	e.Write([]byte(out))
+	e.Flush()
+	return found
+}
+
+// sendPlan передаёт на сервер поток tar плана p на вход команды cmd.
+// readErr — ошибка чтения файлов на компьютере; обрыв связи её не даёт.
+func sendPlan(ctx context.Context, srv server.Server, cmd string, p *pack.Plan, progress func(done int64), stdout, stderr io.Writer) (runErr, readErr error) {
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := p.Write(pw, "p/", progress)
+		pw.CloseWithError(err)
+		done <- err
+	}()
+	runErr = srv.Run(ctx, cmd, pr, stdout, stderr)
+	pr.Close()
+	if werr := <-done; werr != nil && !errors.Is(werr, io.ErrClosedPipe) {
+		readErr = werr
+	}
+	return runErr, readErr
 }
 
 // events разбирает вывод скрипта: строки «@@…» отдаются в on, остальные — в log.

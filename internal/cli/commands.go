@@ -11,8 +11,6 @@ import (
 	"claudebox/internal/server"
 )
 
-type serverConn = server.Server
-
 // uiAdapter — ход операций в терминал.
 type uiAdapter struct{ a *app }
 
@@ -31,9 +29,6 @@ func (u uiAdapter) Progress(label string, done, total int64) {
 type setupUI struct{ uiAdapter }
 
 func (u setupUI) AskPassword(host string) (string, error) {
-	if pw := os.Getenv("CLAUDEBOX_PASSWORD"); pw != "" {
-		return pw, nil
-	}
 	pw, err := u.a.t.ReadPassword("  Пароль root сервера " + host + " из письма провайдера (при вводе не отображается): ")
 	if errors.Is(err, ErrNoTTY) {
 		return "", &ops.Problem{What: "Пароль root вводит сам ученик", Do: "запусти claudebox setup в окне терминала (на Windows — PowerShell) и введи пароль там"}
@@ -89,13 +84,16 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 	if addr == "" {
 		addr = os.Getenv("CLAUDEBOX_HOST")
 	}
+	if addr == "" && !t.tty && cfg.Addr != "" {
+		addr = cfg.Addr // повторная настройка без терминала — тот же сервер
+	}
 	if addr == "" {
 		if !t.tty {
 			return &ops.Problem{What: "Не указан адрес сервера", Do: "claudebox setup <адрес из письма провайдера>"}
 		}
 		prompt := "Адрес сервера из письма провайдера (например, 203.0.113.10): "
 		if cfg.Addr != "" {
-			prompt = fmt.Sprintf("Адрес сервера [Enter — %s]: ", strings.TrimSuffix(cfg.Addr, ":22"))
+			prompt = fmt.Sprintf("Адрес сервера [Enter — %s]: ", ops.HostOf(cfg.Addr))
 		}
 		for addr == "" {
 			s, err := t.ReadLine(prompt)
@@ -117,7 +115,7 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 		return err
 	}
 	t.Println()
-	t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + strings.TrimSuffix(res.Addr, ":22") + " — рабочее место с Claude Code.")
+	t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + ops.HostOf(res.Addr) + " — рабочее место с Claude Code.")
 	if !res.LoggedIn {
 		t.Warn("В Claude ещё не вошли: claudebox → «Войти в Claude» (или claudebox login).")
 	}
@@ -155,7 +153,7 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 		}
 		folder = f
 	}
-	srv, err := a.connect(ctx)
+	srv, err := a.ops.Connect(ctx)
 	if err != nil {
 		return err
 	}
@@ -197,13 +195,7 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 	if plan.Free < plan.Need {
 		return &ops.NotEnoughSpaceError{Need: plan.Need, Free: plan.Free}
 	}
-	files := 0
-	for _, e := range plan.Pack.Entries {
-		if !e.IsDir {
-			files++
-		}
-	}
-	t.Note(fmt.Sprintf("Переношу «%s» на сервер: %d файлов, %s.", name, files, ops.FormatBytes(plan.Pack.Bytes)))
+	t.Note(fmt.Sprintf("Переношу «%s» на сервер: %d файлов, %s.", name, plan.Pack.Files(), ops.FormatBytes(plan.Pack.Bytes)))
 	if len(plan.Pack.Skipped) > 0 {
 		t.Note("Не переношу то, что пересоберётся само: " + shortList(plan.Pack.Skipped, 6) + ".")
 	}
@@ -250,7 +242,7 @@ func quoteArg(s string) string {
 }
 
 // pickProject — проект из аргумента или выбор стрелками.
-func (a *app) pickProject(ctx context.Context, srv serverConn, args []string, purpose string) (string, error) {
+func (a *app) pickProject(ctx context.Context, srv server.Server, args []string, purpose string) (string, error) {
 	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
 		return strings.TrimSpace(args[0]), nil
 	}
@@ -275,7 +267,7 @@ func (a *app) pickProject(ctx context.Context, srv serverConn, args []string, pu
 }
 
 func (a *app) cmdOpen(ctx context.Context, args []string) error {
-	srv, err := a.connect(ctx)
+	srv, err := a.ops.Connect(ctx)
 	if err != nil {
 		return err
 	}
@@ -292,7 +284,7 @@ func (a *app) cmdOpen(ctx context.Context, args []string) error {
 }
 
 func (a *app) cmdSession(ctx context.Context, args []string) error {
-	srv, err := a.connect(ctx)
+	srv, err := a.ops.Connect(ctx)
 	if err != nil {
 		return err
 	}
@@ -314,7 +306,7 @@ func (a *app) cmdSession(ctx context.Context, args []string) error {
 
 func (a *app) cmdBrowser(ctx context.Context, args []string) error {
 	t := a.t
-	srv, err := a.connect(ctx)
+	srv, err := a.ops.Connect(ctx)
 	if err != nil {
 		return err
 	}
@@ -343,28 +335,23 @@ func (a *app) cmdBrowser(ctx context.Context, args []string) error {
 		stop()
 		return nil
 	}
-	lineCh := make(chan struct{})
+	keyCh := make(chan struct{})
 	go func() {
-		t.WaitEnter("  Браузер открыт; Enter — закрыть ")
-		close(lineCh)
+		t.WaitKey("  Браузер открыт; Enter или Ctrl+C — закрыть ")
+		close(keyCh)
 	}()
 	select {
-	case <-lineCh:
-		stop()
-		return nil
-	case <-sctx.Done():
-		// Ctrl+C: браузер останавливается, программа завершается (ожидание
-		// Enter уже не отменить).
-		t.Println()
-		stop()
+	case <-keyCh:
+	case <-sctx.Done(): // окно закрывают или программу останавливают
 		t.Restore()
-		os.Exit(130)
-		return nil
+		t.Println()
 	}
+	stop()
+	return nil
 }
 
 func (a *app) cmdLogin(ctx context.Context, args []string) error {
-	srv, err := a.connect(ctx)
+	srv, err := a.ops.Connect(ctx)
 	if err != nil {
 		return err
 	}
@@ -378,17 +365,12 @@ func (a *app) cmdLogin(ctx context.Context, args []string) error {
 		}
 		return err
 	}
-	a.t.OK("Claude Code на сервере вошёл" + func() string {
-		if res.Email != "" {
-			return " (" + res.Email + ")"
-		}
-		return ""
-	}() + ". Панель Claude Code в VS Code на сервере пользуется тем же входом.")
+	a.t.OK("Claude Code на сервере вошёл" + ops.AccountSuffix(res.Email) + ". Панель Claude Code в VS Code на сервере пользуется тем же входом.")
 	return nil
 }
 
 func (a *app) cmdSync(ctx context.Context, args []string) error {
-	srv, err := a.connect(ctx)
+	srv, err := a.ops.Connect(ctx)
 	if err != nil {
 		return err
 	}
@@ -419,7 +401,7 @@ func (a *app) cmdAddComputer(ctx context.Context, args []string) error {
 	if _, err := ops.ComputerKey(line); err != nil {
 		return err
 	}
-	srv, err := a.connect(ctx)
+	srv, err := a.ops.Connect(ctx)
 	if err != nil {
 		return err
 	}

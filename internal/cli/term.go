@@ -205,6 +205,40 @@ func (t *Term) WaitEnter(prompt string) {
 	_, _ = t.ReadLine(prompt)
 }
 
+// WaitKey ждёт Enter или Ctrl+C. В сыром режиме Ctrl+C — обычная клавиша,
+// а не прерывание: закрывается только то, чего ждали, и программа идёт
+// дальше (из меню — обратно в меню). Без терминала сразу возвращается.
+func (t *Term) WaitKey(prompt string) {
+	if !t.tty {
+		return
+	}
+	fd := int(os.Stdin.Fd())
+	st, err := term.MakeRaw(fd)
+	if err != nil {
+		t.WaitEnter(prompt)
+		return
+	}
+	t.setRestore(st)
+	defer func() {
+		t.setRestore(nil)
+		_ = term.Restore(fd, st)
+		fmt.Fprint(t.out, "\r\n")
+	}()
+	fmt.Fprint(t.out, prompt)
+	buf := make([]byte, 16)
+	for {
+		n, err := t.in.Read(buf)
+		if err != nil {
+			return
+		}
+		for _, c := range buf[:n] {
+			if c == '\r' || c == '\n' || c == 3 || c == 4 {
+				return
+			}
+		}
+	}
+}
+
 // Choose — выбор пункта стрелками. Без терминала — ошибка. ok=false — выход.
 func (t *Term) Choose(header []string, items []string, def int, footer string) (int, bool, error) {
 	if !t.tty {

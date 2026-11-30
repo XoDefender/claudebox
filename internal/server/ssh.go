@@ -24,8 +24,10 @@ type DialOptions struct {
 	// принимается любой, а увиденный отдаётся в SeenHostKey.
 	HostKey     ssh.PublicKey
 	SeenHostKey func(ssh.PublicKey)
-	Timeout     time.Duration
 }
+
+// dialTimeout — сколько ждать ответа сервера при входе.
+const dialTimeout = 15 * time.Second
 
 // UnreachableError — до сервера не достучаться по сети.
 type UnreachableError struct {
@@ -70,9 +72,6 @@ type SSH struct {
 
 // DialSSH входит на сервер.
 func DialSSH(ctx context.Context, o DialOptions) (*SSH, error) {
-	if o.Timeout == 0 {
-		o.Timeout = 15 * time.Second
-	}
 	passwordTried := false
 	var auth []ssh.AuthMethod
 	if o.Signer != nil {
@@ -96,7 +95,7 @@ func DialSSH(ctx context.Context, o DialOptions) (*SSH, error) {
 	cfg := &ssh.ClientConfig{
 		User:    o.User,
 		Auth:    auth,
-		Timeout: o.Timeout,
+		Timeout: dialTimeout,
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 			if o.HostKey != nil && !bytes.Equal(o.HostKey.Marshal(), key.Marshal()) {
 				hostKeyErr = &HostKeyChangedError{Want: ssh.FingerprintSHA256(o.HostKey), Got: ssh.FingerprintSHA256(key)}
@@ -116,12 +115,12 @@ func DialSSH(ctx context.Context, o DialOptions) (*SSH, error) {
 		cfg.HostKeyAlgorithms = algosFor(o.HostKey.Type())
 	}
 
-	d := net.Dialer{Timeout: o.Timeout}
+	d := net.Dialer{Timeout: dialTimeout}
 	conn, err := d.DialContext(ctx, "tcp", o.Addr)
 	if err != nil {
 		return nil, &UnreachableError{Addr: o.Addr, Err: err}
 	}
-	_ = conn.SetDeadline(time.Now().Add(o.Timeout + 10*time.Second))
+	_ = conn.SetDeadline(time.Now().Add(dialTimeout + 10*time.Second))
 	c, chans, reqs, err := ssh.NewClientConn(conn, o.Addr, cfg)
 	if err != nil {
 		conn.Close()

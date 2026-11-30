@@ -206,3 +206,42 @@ func HasPrefixDir(rel, dir string) bool {
 }
 
 func unixTime(sec int64) time.Time { return time.Unix(sec, 0) }
+
+// FromFiles — план из отдельных файлов (относительный путь, где лежит,
+// размер, права, время): папки на пути к ним добавляются сами, права
+// приводятся к обычным для файла (чтение и запись владельцу, исполнение —
+// если было).
+func FromFiles(files []Entry) *Plan {
+	p := &Plan{}
+	seenDir := map[string]bool{}
+	for _, f := range files {
+		parts := strings.Split(f.Rel, "/")
+		for i := 1; i < len(parts); i++ {
+			d := strings.Join(parts[:i], "/")
+			if !seenDir[d] {
+				seenDir[d] = true
+				p.Entries = append(p.Entries, Entry{Rel: d, IsDir: true, Mode: 0o755, MTime: f.MTime})
+			}
+		}
+		mode := f.Mode & 0o755
+		if mode&0o400 == 0 {
+			mode = 0o644
+		}
+		f.Mode = mode | 0o600
+		f.IsDir, f.IsLink, f.Link = false, false, ""
+		p.Entries = append(p.Entries, f)
+		p.Bytes += f.Size
+	}
+	return p
+}
+
+// Files — сколько в плане файлов (без папок).
+func (p *Plan) Files() int {
+	n := 0
+	for _, e := range p.Entries {
+		if !e.IsDir {
+			n++
+		}
+	}
+	return n
+}

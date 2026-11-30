@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -21,11 +22,9 @@ func TestLocalRunAndExitCode(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 	_, err = Output(ctx, l, "echo oops >&2; exit 7")
-	if ExitCode(err) != 7 || !strings.Contains(err.Error(), "oops") {
+	var ee *ExitError
+	if !errors.As(err, &ee) || ee.Code != 7 || !strings.Contains(err.Error(), "oops") {
 		t.Fatalf("%v", err)
-	}
-	if ExitCode(nil) != -1 {
-		t.Fatal("ExitCode(nil)")
 	}
 }
 

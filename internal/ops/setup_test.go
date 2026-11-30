@@ -28,14 +28,14 @@ type recUI struct {
 	shown    string
 }
 
-func (u *recUI) add(s string)                     { u.mu.Lock(); u.lines = append(u.lines, s); u.mu.Unlock() }
-func (u *recUI) Step(n, total int, title string)  { u.add("step " + title) }
-func (u *recUI) Info(m string)                    { u.add("info " + m) }
-func (u *recUI) Warn(m string)                    { u.add("warn " + m) }
-func (u *recUI) Note(m string)                    { u.add("note " + m) }
-func (u *recUI) Progress(string, int64, int64)   {}
+func (u *recUI) add(s string)                       { u.mu.Lock(); u.lines = append(u.lines, s); u.mu.Unlock() }
+func (u *recUI) Step(n, total int, title string)    { u.add("step " + title) }
+func (u *recUI) Info(m string)                      { u.add("info " + m) }
+func (u *recUI) Warn(m string)                      { u.add("warn " + m) }
+func (u *recUI) Note(m string)                      { u.add("note " + m) }
+func (u *recUI) Progress(string, int64, int64)      {}
 func (u *recUI) AskPassword(string) (string, error) { u.asked++; return u.password, nil }
-func (u *recUI) Confirm(q string) bool            { u.add("confirm " + q); return u.confirm }
+func (u *recUI) Confirm(q string) bool              { u.add("confirm " + q); return u.confirm }
 func (u *recUI) ShowNewComputerKey(pub, cmd string) { u.shown = pub + "\n" + cmd }
 func (u *recUI) Interruptible(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithCancel(ctx)
@@ -249,11 +249,11 @@ func TestWarnFacts(t *testing.T) {
 
 func TestNormalizeAddr(t *testing.T) {
 	cases := map[string]string{
-		"203.0.113.10":           "203.0.113.10:22",
-		" root@203.0.113.10 ":    "203.0.113.10:22",
+		"203.0.113.10":            "203.0.113.10:22",
+		" root@203.0.113.10 ":     "203.0.113.10:22",
 		"ssh://root@1.2.3.4:2222": "1.2.3.4:2222",
-		"vps.example.com":        "vps.example.com:22",
-		"2001:db8::1":            "[2001:db8::1]:22",
+		"vps.example.com":         "vps.example.com:22",
+		"2001:db8::1":             "[2001:db8::1]:22",
 	}
 	for in, want := range cases {
 		got, err := NormalizeAddr(in)

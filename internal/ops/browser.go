@@ -93,10 +93,10 @@ func (o *Ops) StartBrowser(ctx context.Context, srv server.Server, ui UI) (*Brow
 		return nil, err
 	}
 	ui.Note("Запускаю браузер на сервере…")
-	if out, err := server.Output(ctx, srv, `"$HOME/.claudebox/bin/claudebox-browser" ensure `+server.Quote(o.serverTZ(ctx, srv))); err != nil {
+	if out, err := server.Output(ctx, srv, browserHelper+` ensure `+server.Quote(o.serverTZ(ctx, srv))); err != nil {
 		return nil, browserProblem(out, err)
 	}
-	if out, err := server.Output(ctx, srv, `"$HOME/.claudebox/bin/claudebox-browser" start`); err != nil {
+	if out, err := server.Output(ctx, srv, browserHelper+` start`); err != nil {
 		return nil, browserProblem(out, err)
 	}
 	t, err := OpenTunnel(ctx, srv, fmt.Sprintf("127.0.0.1:%d", BrowserPort), localBrowserPort)
@@ -129,6 +129,6 @@ func (b *BrowserSession) Close() error {
 func stopBrowser(srv server.Server) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	_, err := server.Output(ctx, srv, `"$HOME/.claudebox/bin/claudebox-browser" stop`)
+	_, err := server.Output(ctx, srv, browserHelper+` stop`)
 	return err
 }

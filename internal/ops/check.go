@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ type Header struct {
 // Status — данные для строки над меню.
 func (o *Ops) Status(ctx context.Context) Header {
 	cfg, _ := o.Store.Load()
-	h := Header{Addr: hostOf(cfg.Addr)}
+	h := Header{Addr: HostOf(cfg.Addr)}
 	if cfg.Addr == "" {
 		h.Err = ErrNotSetUp
 		return h
@@ -79,19 +80,6 @@ type CheckItem struct {
 	Fix  string // что сделать
 }
 
-// LocalFacts — факты о компьютере для проверки.
-type LocalFacts struct {
-	CodeFound     bool
-	RemoteSSH     bool
-	CodeErr       string
-	SettingsOK    bool
-	SettingsErr   string
-	SSHClient     bool
-	SSHWorks      bool
-	SSHErr        string
-	DesktopSystem string
-}
-
 // Check — проверка по пунктам: связь с сервером, Claude установлен и вошёл,
 // страна глазами Claude, память и место на сервере, VS Code с расширениями.
 // У каждой проблемы — что сделать.
@@ -103,11 +91,7 @@ func (o *Ops) Check(ctx context.Context) []CheckItem {
 	}
 	srv, err := o.Connect(ctx)
 	if err != nil {
-		it := CheckItem{Name: "Связь с сервером", Text: err.Error()}
-		if p, ok := err.(*Problem); ok {
-			it.Text, it.Fix = p.What, p.Do
-		}
-		items = append(items, it)
+		items = append(items, problemItem("Связь с сервером", err))
 		return append(items, o.localItems(ctx, nil)...)
 	}
 	defer srv.Close()
@@ -119,7 +103,7 @@ func (o *Ops) Check(ctx context.Context) []CheckItem {
 		items = append(items, CheckItem{Name: "Связь с сервером", Text: "сервер отвечает, но проверка на нём не выполнилась: " + err.Error(), Fix: "запусти claudebox setup"})
 		return append(items, o.localItems(ctx, nil)...)
 	}
-	items = append(items, CheckItem{Name: "Связь с сервером", OK: true, Text: fmt.Sprintf("%s, вход по ключу, отклик %d мс", hostOf(cfg.Addr), rtt.Milliseconds())})
+	items = append(items, CheckItem{Name: "Связь с сервером", OK: true, Text: fmt.Sprintf("%s, вход по ключу, отклик %d мс", HostOf(cfg.Addr), rtt.Milliseconds())})
 	items = append(items, Verdicts(f)...)
 	return append(items, o.localItems(ctx, f)...)
 }
@@ -134,7 +118,7 @@ func Verdicts(f Facts) []CheckItem {
 	case !st.LoggedIn:
 		items = append(items, CheckItem{Name: "Claude Code", Text: st.Version + " установлен, но не вошёл в аккаунт", Fix: "claudebox → «Войти в Claude» (claudebox login)"})
 	default:
-		items = append(items, CheckItem{Name: "Claude Code", OK: true, Text: st.Version + ", вошёл" + accountSuffix(st.Email)})
+		items = append(items, CheckItem{Name: "Claude Code", OK: true, Text: st.Version + ", вошёл" + AccountSuffix(st.Email)})
 	}
 
 	loc := traceLoc(f["trace"])
@@ -203,6 +187,20 @@ func fields(s string) []int64 {
 	return out
 }
 
+// problemItem — пункт проверки из ошибки: что случилось, первая строка
+// подробностей и что сделать.
+func problemItem(name string, err error) CheckItem {
+	it := CheckItem{Name: name, Text: err.Error()}
+	var p *Problem
+	if errors.As(err, &p) {
+		it.Text, it.Fix = p.What, p.Do
+		if p.Detail != "" {
+			it.Text += " (" + firstLine(p.Detail) + ")"
+		}
+	}
+	return it
+}
+
 // localItems — VS Code с расширениями и системный ssh.
 func (o *Ops) localItems(ctx context.Context, f Facts) []CheckItem {
 	if o.Desktop == nil {
@@ -210,17 +208,7 @@ func (o *Ops) localItems(ctx context.Context, f Facts) []CheckItem {
 	}
 	var items []CheckItem
 	if err := o.SystemSSHWorks(ctx); err != nil {
-		it := CheckItem{Name: "ssh claudebox на компьютере", Text: err.Error()}
-		if p, ok := err.(*Problem); ok {
-			it.Text, it.Fix = p.What, p.Do
-			if p.Detail != "" {
-				it.Text += " (" + firstLine(p.Detail) + ")"
-			}
-			if it.Fix == "запусти claudebox check; подробности ниже" {
-				it.Fix = "запусти claudebox setup — он перепишет вход и ключ"
-			}
-		}
-		items = append(items, it)
+		items = append(items, problemItem("ssh claudebox на компьютере", err))
 	} else {
 		items = append(items, CheckItem{Name: "ssh claudebox на компьютере", OK: true, Text: "входит без пароля"})
 	}
@@ -238,7 +226,7 @@ func (o *Ops) localItems(ctx context.Context, f Facts) []CheckItem {
 	if _, _, err := vscode.ApplyFile(o.Desktop.CodeSettingsPath(), vscode.UserManual); err != nil {
 		problems = append(problems, "настройки VS Code не разбираются")
 		fixes = append(fixes, "исправь "+o.Desktop.CodeSettingsPath()+" или допиши руками: "+vscode.UserManual)
-	} else if changed := settingsMissing(o.Desktop.CodeSettingsPath()); changed {
+	} else if settingsMissing(o.Desktop.CodeSettingsPath()) {
 		problems = append(problems, "в настройках нет записей claudebox")
 		fixes = append(fixes, "claudebox setup")
 	}

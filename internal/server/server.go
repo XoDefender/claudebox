@@ -40,15 +40,6 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("команда на сервере завершилась с кодом %d: %s", e.Code, lastLines(msg, 5))
 }
 
-// ExitCode возвращает код выхода, если err — *ExitError, иначе -1.
-func ExitCode(err error) int {
-	var ee *ExitError
-	if errors.As(err, &ee) {
-		return ee.Code
-	}
-	return -1
-}
-
 // Output выполняет команду и возвращает её stdout. Stderr попадает в ошибку.
 func Output(ctx context.Context, s Server, cmd string) (string, error) {
 	return OutputIn(ctx, s, cmd, nil)

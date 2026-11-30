@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +61,8 @@ func (e *NotEnoughSpaceError) Error() string {
 	return fmt.Sprintf("на сервере не хватает места: нужно %s, свободно %s", FormatBytes(e.Need), FormatBytes(e.Free))
 }
 
-// spaceReserve — сколько оставить свободным сверх проекта.
+// spaceNeed — сколько места нужно на сервере под проект: сам проект, 10%
+// на служебные файлы и 200 МБ запаса.
 func spaceNeed(bytes int64) int64 { return bytes + bytes/10 + 200<<20 }
 
 // PrepareMove составляет план переноса папки: имя, объём, место на сервере,
@@ -159,30 +159,21 @@ func (o *Ops) Move(ctx context.Context, srv server.Server, plan *MovePlan, name 
 	if sourceIsWindows {
 		fromWindows = "1"
 	}
-	pr, pw := io.Pipe()
-	writeErr := make(chan error, 1)
-	go func() {
-		err := plan.Pack.Write(pw, "p/", func(done int64) {
-			if progress != nil {
-				progress(done, plan.Pack.Bytes)
-			}
-		})
-		pw.CloseWithError(err)
-		writeErr <- err
-	}()
 	cmd := "bash -c " + server.Quote(scripts.ReceiveProject) + " claudebox-receive " +
 		server.Quote(base64.StdEncoding.EncodeToString([]byte(name))) + " " + fromWindows
 	var out, errb bytes.Buffer
-	err := srv.Run(ctx, cmd, pr, &out, &errb)
-	pr.Close()
-	werr := <-writeErr
+	err, werr := sendPlan(ctx, srv, cmd, plan.Pack, func(done int64) {
+		if progress != nil {
+			progress(done, plan.Pack.Bytes)
+		}
+	}, &out, &errb)
 	text := out.String()
 	switch {
-	case strings.Contains(text, "@@exists"):
+	case hasEvent(text, "exists"):
 		return nil, ErrNameTaken
-	case werr != nil && !errors.Is(werr, io.ErrClosedPipe):
+	case werr != nil:
 		return nil, &Problem{What: "Перенос прерван — на сервере ничего не осталось", Do: "запусти перенос ещё раз", Detail: werr.Error()}
-	case err != nil || !strings.Contains(text, "@@moved"):
+	case err != nil || !hasEvent(text, "moved"):
 		if ctx.Err() != nil {
 			return nil, &Problem{What: "Перенос отменён — на сервере ничего не осталось"}
 		}

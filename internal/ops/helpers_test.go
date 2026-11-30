@@ -55,7 +55,6 @@ func (f *fakeDesktop) OpenTerminal(title, cmd string) error {
 }
 func (f *fakeDesktop) SSHClient() (string, bool) { return "/usr/bin/true", !f.noSSH }
 func (f *fakeDesktop) Git() (string, bool)       { return f.git, f.git != "" }
-func (f *fakeDesktop) Name() string               { return "test" }
 
 // testEnv — компьютер и «сервер» во временных папках.
 type testEnv struct {

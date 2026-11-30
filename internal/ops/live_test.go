@@ -33,12 +33,14 @@ func (u liveUI) Step(n, total int, title string) { u.t.Logf("[%d/%d] %s", n, tot
 func (u liveUI) Info(m string)                   { u.t.Log("✓ " + m) }
 func (u liveUI) Warn(m string)                   { u.t.Log("! " + m) }
 func (u liveUI) Note(m string)                   { u.t.Log("· " + m) }
-func (u liveUI) Progress(string, int64, int64)  {}
+func (u liveUI) Progress(string, int64, int64)   {}
 func (u liveUI) AskPassword(string) (string, error) {
 	return livePassword, nil
 }
-func (u liveUI) Confirm(string) bool               { return true }
-func (u liveUI) ShowNewComputerKey(pub, cmd string) { u.t.Log("ключ нового компьютера: " + pub) }
+func (u liveUI) Confirm(string) bool { return true }
+func (u liveUI) ShowNewComputerKey(pub, cmd string) {
+	u.t.Log("ключ нового компьютера: " + pub)
+}
 
 // Вход в Claude в живом тесте не ждёт человека: участок сразу прерван — так
 // проверяется и К15 (установка заканчивается без входа).
@@ -173,7 +175,7 @@ func TestLiveSetup(t *testing.T) {
 
 	// К3: вход по паролю и root по SSH выключены.
 	cfg, _ := o.Store.Load()
-	hk := mustHostKey(cfg.HostKey)
+	hk := savedHostKey(cfg.HostKey)
 	if _, err := server.DialSSH(ctx, server.DialOptions{Addr: addr, User: "root", Password: livePassword, HostKey: hk}); err == nil {
 		t.Error("root по паролю всё ещё входит")
 	} else {

@@ -202,9 +202,3 @@ func (a *app) headerLine(h ops.Header) string {
 	}
 	return strings.Join(parts, " · ")
 }
-
-// connect подключается к серверу с подписью для ученика.
-func (a *app) connect(ctx context.Context) (serverConn, error) {
-	return a.ops.Connect(ctx)
-}
-

@@ -46,14 +46,6 @@ type Plan struct {
 	Bytes    int64
 }
 
-// Dir — папка Claude на компьютере: CLAUDE_CONFIG_DIR или ~/.claude.
-func Dir(home string) string {
-	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
-		return d
-	}
-	return filepath.Join(home, ".claude")
-}
-
 // Build составляет план переноса из папки Claude.
 func Build(claudeDir string) (*Plan, error) {
 	p := &Plan{}

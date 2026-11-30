@@ -19,8 +19,6 @@ func New() Desktop {
 	return macos{home: home}
 }
 
-func (macos) Name() string { return "macos" }
-
 const codeAppName = "Visual Studio Code.app"
 const codeCLIRel = "Contents/Resources/app/bin/code"
 
@@ -117,8 +115,8 @@ func (m macos) OpenTerminal(title, remoteCmd string) error {
 	}
 	ssh, _ := m.SSHClient()
 	f := filepath.Join(dir, "session.command")
-	body := fmt.Sprintf("#!/bin/bash\nprintf '\\033]0;%%s\\007' %s\nexec %s -t claudebox %s\n",
-		shellQuote(title), shellQuote(ssh), shellQuote(remoteCmd))
+	body := fmt.Sprintf("#!/bin/bash\nprintf '\\033]0;%%s\\007' %s\nexec %s -t %s %s\n",
+		shellQuote(title), shellQuote(ssh), sshAlias, shellQuote(remoteCmd))
 	if err := os.WriteFile(f, []byte(body), 0o700); err != nil {
 		return err
 	}

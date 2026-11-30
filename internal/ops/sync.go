@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"claudebox/internal/claudecfg"
@@ -57,39 +55,17 @@ func (o *Ops) SyncClaude(ctx context.Context, srv server.Server) (*SyncResult, e
 	}
 
 	if len(plan.Files) > 0 {
-		p := &pack.Plan{}
-		seenDir := map[string]bool{}
+		files := make([]pack.Entry, 0, len(plan.Files))
 		for _, f := range plan.Files {
-			parts := strings.Split(f.Rel, "/")
-			for i := 1; i < len(parts); i++ {
-				d := strings.Join(parts[:i], "/")
-				if !seenDir[d] {
-					seenDir[d] = true
-					p.Entries = append(p.Entries, pack.Entry{Rel: d, IsDir: true, Mode: 0o755, MTime: f.MTime})
-				}
-			}
-			mode := f.Mode & 0o755
-			if mode&0o400 == 0 {
-				mode = 0o644
-			}
-			p.Entries = append(p.Entries, pack.Entry{Rel: f.Rel, Abs: f.Abs, Size: f.Size, Mode: mode | 0o600, MTime: f.MTime})
-			p.Bytes += f.Size
+			files = append(files, pack.Entry{Rel: f.Rel, Abs: f.Abs, Size: f.Size, Mode: f.Mode, MTime: f.MTime})
 		}
-		pr, pw := io.Pipe()
-		done := make(chan error, 1)
-		go func() {
-			err := p.Write(pw, "p/", nil)
-			pw.CloseWithError(err)
-			done <- err
-		}()
-		out, err := server.OutputIn(ctx, srv, "bash -c "+server.Quote(scripts.ReceiveClaude)+" claudebox-receive", pr)
-		pr.Close()
-		werr := <-done
-		if werr != nil && !errors.Is(werr, io.ErrClosedPipe) {
+		var out, errb bytes.Buffer
+		err, werr := sendPlan(ctx, srv, "bash -c "+server.Quote(scripts.ReceiveClaude)+" claudebox-receive", pack.FromFiles(files), nil, &out, &errb)
+		if werr != nil {
 			return nil, fmt.Errorf("файлы настройки Claude: %w", werr)
 		}
-		if err != nil || !strings.Contains(out, "@@done") {
-			return nil, fmt.Errorf("перенос прерван, повтори его: %v", err)
+		if err != nil || !hasEvent(out.String(), "done") {
+			return nil, fmt.Errorf("перенос прерван, повтори его: %v %s", err, strings.TrimSpace(errb.String()))
 		}
 	}
 
@@ -128,8 +104,8 @@ func jsonEqual(a, b []byte) bool {
 	return bytes.Equal(ax, by)
 }
 
-// reportSync показывает итог переноса настройки Claude.
-func reportSync(ui UI, r *SyncResult) {
+// ReportSync показывает итог переноса настройки Claude.
+func ReportSync(ui UI, r *SyncResult) {
 	if r.Files == 0 && !r.Settings {
 		ui.Info("На компьютере нет настройки Claude для переноса (папка ~/.claude пуста) — переносить нечего")
 	} else {
@@ -153,6 +129,3 @@ func reportSync(ui UI, r *SyncResult) {
 	}
 	ui.Note("Не переносятся никогда: " + NotTransferred + ".")
 }
-
-// ReportSync — то же для вызывающего (cli).
-func ReportSync(ui UI, r *SyncResult) { reportSync(ui, r) }

@@ -11,7 +11,12 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"claudebox/internal/sshkeys"
 )
+
+// sshAlias — имя сервера в ~/.ssh/config, по которому ходит системный ssh.
+const sshAlias = sshkeys.Alias
 
 // Desktop — действия на компьютере ученика.
 type Desktop interface {
@@ -33,8 +38,6 @@ type Desktop interface {
 	SSHClient() (string, bool)
 	// Git — путь к git, который можно запускать без вопросов системы.
 	Git() (string, bool)
-	// Name — macos или windows.
-	Name() string
 }
 
 // ErrNoDesktop — действие недоступно на этой системе.
