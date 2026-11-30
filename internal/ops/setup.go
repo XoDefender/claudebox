@@ -442,6 +442,11 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 			case "docker-kept":
 				ui.Info("контейнер " + arg + " уже публиковал порты наружу — оставляю как было")
 			case "warn":
+				if v, ok := strings.CutPrefix(arg, "docker-old "); ok {
+					ui.Warn("На сервере Docker " + v + " — он закрывает от интернета только порты контейнеров в сети по умолчанию, а порты в своих сетях (docker compose) публикует для всех. " +
+						"Указывай адрес явно (ports: \"127.0.0.1:5432:5432\") или обнови Docker до 24 и новее и запусти claudebox setup ещё раз.")
+					return
+				}
 				switch arg {
 				case "swap-unavailable":
 					ui.Warn("подкачку на этом сервере включить нельзя — работаю без неё")

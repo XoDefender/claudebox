@@ -113,9 +113,26 @@ claudebox_setup() {
 	fi
 	ev "step docker"
 	if [ "$need_docker" = 1 ]; then
-		local compose=docker-compose
-		if apt-cache show docker-compose-v2 >/dev/null 2>&1; then compose=docker-compose-v2; fi
-		"${APT[@]}" install --no-install-recommends docker.io "$compose"
+		# Docker из пакетов системы — если он не старше 24: только с 24 порты
+		# контейнеров в своих сетях (compose) можно закрыть от интернета
+		# настройкой. Иначе (Debian 12) — Docker из официального репозитория.
+		local cand
+		cand="$(apt-cache policy docker.io 2>/dev/null | awk '/Candidate:/ {print $2}' | sed 's/^[0-9]*://' | cut -d. -f1)"
+		if [ -n "$cand" ] && [ "$cand" != "(none)" ] && [ "${cand:-0}" -ge 24 ] 2>/dev/null; then
+			local compose=docker-compose
+			if apt-cache show docker-compose-v2 >/dev/null 2>&1; then compose=docker-compose-v2; fi
+			"${APT[@]}" install --no-install-recommends docker.io "$compose"
+		else
+			local codename
+			codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
+			install -m 0755 -d /etc/apt/keyrings
+			curl -fsSL "https://download.docker.com/linux/$os_id/gpg" -o /etc/apt/keyrings/docker.asc
+			chmod a+r /etc/apt/keyrings/docker.asc
+			printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
+				"$(dpkg --print-architecture)" "$os_id" "$codename" >/etc/apt/sources.list.d/docker.list
+			"${APT[@]}" update
+			"${APT[@]}" install --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+		fi
 	elif ! docker compose version >/dev/null 2>&1 && ! command -v docker-compose >/dev/null 2>&1; then
 		"${APT[@]}" install --no-install-recommends docker-compose-v2 ||
 			"${APT[@]}" install --no-install-recommends docker-compose-plugin ||
@@ -209,9 +226,14 @@ claudebox_setup() {
 
 	# --- 6. Docker публикует порты только на петле ------------------------------
 	ev "step docker-loopback"
-	local docker_major
-	docker_major="$(docker version -f '{{.Server.Version}}' 2>/dev/null | cut -d. -f1)"
-	docker_major="${docker_major:-0}"
+	local docker_ver docker_major
+	docker_ver="$(docker version -f '{{.Server.Version}}' 2>/dev/null || true)"
+	docker_major="$(printf '%s' "$docker_ver" | cut -d. -f1)"
+	case "$docker_major" in '' | *[!0-9]*) docker_major=0 ;; esac
+	if [ -n "$docker_ver" ] && [ "$docker_major" -lt 24 ]; then
+		# Docker ученика, стоявший до установки, не меняем — только предупреждаем.
+		ev "warn docker-old ${docker_ver:-?}"
+	fi
 	local dj_state
 	dj_state="$(
 		python3 - "$docker_major" <<'PY'
