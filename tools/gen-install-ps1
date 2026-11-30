@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Собирает setup/install.ps1 из setup/install.ps1.tmpl: русские строки
+{{…}} превращаются в base64 UTF-8 (Windows PowerShell 5.1 читает скачанный
+скрипт без кодировки как Latin-1). Итог — только ASCII."""
+import base64, pathlib, re, sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+tmpl = (root / "setup" / "install.ps1.tmpl").read_text(encoding="utf-8")
+out = re.sub(r"\{\{(.*?)\}\}", lambda m: base64.b64encode(m.group(1).encode("utf-8")).decode("ascii"), tmpl)
+out = out.replace("\n", "\r\n")
+try:
+    out.encode("ascii")
+except UnicodeEncodeError as e:
+    sys.exit(f"install.ps1: не ASCII вне {{{{…}}}}: {e}")
+(root / "setup" / "install.ps1").write_bytes(out.encode("ascii"))
+print("setup/install.ps1")

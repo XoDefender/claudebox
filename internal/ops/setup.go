@@ -184,7 +184,9 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	if err := seedClaudeJSON(ctx, conn); err != nil {
 		ui.Warn("Не удалось отметить первый запуск Claude: " + err.Error())
 	}
-	if out, err := server.Output(ctx, conn, `"$HOME/.claudebox/bin/claudebox-browser" ensure `+server.Quote(o.serverTZ(ctx, conn))); err != nil {
+	if os.Getenv("CLAUDEBOX_SKIP_BROWSER") == "1" {
+		ui.Note("Браузер на сервере не готовлю (CLAUDEBOX_SKIP_BROWSER=1)")
+	} else if out, err := server.Output(ctx, conn, `"$HOME/.claudebox/bin/claudebox-browser" ensure `+server.Quote(o.serverTZ(ctx, conn))); err != nil {
 		ui.Warn("Браузер на сервере пока не готов — он создастся при первом открытии. " + strings.TrimSpace(out))
 		fmt.Fprintln(logf, "browser ensure:", err)
 	} else {

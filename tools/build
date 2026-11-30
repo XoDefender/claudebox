@@ -1,0 +1,25 @@
+#!/bin/bash
+# Сборка claudebox на четыре цели (macOS arm64/amd64, Windows amd64/arm64) в
+# dist/ вместе с установщиками и контрольными суммами — это файлы релиза.
+#   tools/build            версия — из git describe
+#   tools/build 0.1.0      своя версия
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO"
+VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+VERSION="${VERSION#v}"
+rm -rf dist
+mkdir -p dist
+for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64; do
+	os="${target%/*}"
+	arch="${target#*/}"
+	out="dist/claudebox-$os-$arch"
+	[ "$os" = windows ] && out="$out.exe"
+	GOOS="$os" GOARCH="$arch" tools/go build -trimpath -ldflags "-s -w -X claudebox/internal/cli.Version=$VERSION" -o "$out" ./cmd/claudebox
+	echo "  $out"
+done
+tools/gen-install-ps1 >/dev/null
+cp setup/install.sh setup/install.ps1 dist/
+if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+(cd dist && "${sum[@]}" claudebox-* install.sh install.ps1 >SHA256SUMS)
+echo "claudebox $VERSION → dist/"

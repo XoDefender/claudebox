@@ -1,0 +1,23 @@
+#!/bin/bash
+# Ставит Go в .toolchain/ клона (в git не попадает): без пароля и без
+# изменений в системе. Для разработки на маке; в CI Go ставит setup-go.
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO_VERSION="1.27.2"
+GO_SHA256_arm64="76812b213b1b2302c978d28fa52fa92d541704b9e7d9d5db8002c50e4018c4c5"
+GO_SHA256_amd64="587b59182488b23aa6e5fc25110405a3e0e5b38ed2f5b2f46ed13c32aee356fe"
+[ "$(uname -s)" = Darwin ] || { echo "tools/prepare-go — для macOS; на Linux поставь Go $GO_VERSION сам" >&2; exit 1; }
+if [ "$(sysctl -in hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then arch=arm64; else arch=amd64; fi
+if [ -x "$REPO/.toolchain/go/bin/go" ] && "$REPO/.toolchain/go/bin/go" version | grep -q "go$GO_VERSION "; then
+	echo "Go $GO_VERSION уже в .toolchain/"
+	exit 0
+fi
+sum_var="GO_SHA256_$arch"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+curl -fsSL "https://go.dev/dl/go$GO_VERSION.darwin-$arch.tar.gz" -o "$tmp/go.tgz"
+echo "${!sum_var}  $tmp/go.tgz" | shasum -a 256 -c - >/dev/null
+rm -rf "$REPO/.toolchain/go"
+mkdir -p "$REPO/.toolchain"
+tar -xzf "$tmp/go.tgz" -C "$REPO/.toolchain"
+echo "Go $GO_VERSION → .toolchain/go"
