@@ -96,6 +96,14 @@ type Callback struct {
 	Local bool // перенаправление на localhost: код отдаётся Claude Code запросом на сервере
 }
 
+// codePageHosts — где Anthropic показывает код входа Claude Code.
+var codePageHosts = map[string]bool{
+	"platform.claude.com":   true,
+	"console.anthropic.com": true,
+	"claude.ai":             true,
+	"claude.com":            true,
+}
+
 // FindCallback ищет среди вкладок браузера страницу с кодом входа.
 func FindCallback(tabsJSON []byte) (Callback, bool) {
 	var tabs []struct {
@@ -107,7 +115,7 @@ func FindCallback(tabsJSON []byte) (Callback, bool) {
 	}
 	for _, t := range tabs {
 		u, err := url.Parse(t.URL)
-		if err != nil || !(strings.Contains(u.Path, "callback") || strings.Contains(u.Path, "oauth")) || strings.Contains(u.Path, "authorize") {
+		if err != nil {
 			continue
 		}
 		q := u.Query()
@@ -115,11 +123,17 @@ func FindCallback(tabsJSON []byte) (Callback, bool) {
 		if code == "" {
 			continue
 		}
-		host := u.Hostname()
-		return Callback{
-			URL: t.URL, Code: code, State: q.Get("state"),
-			Local: host == "localhost" || host == "127.0.0.1",
-		}, true
+		host := strings.ToLower(u.Hostname())
+		local := host == "localhost" || host == "127.0.0.1" || host == "::1"
+		switch {
+		case local && strings.Contains(u.Path, "callback"):
+		case codePageHosts[host] && u.Scheme == "https" && strings.HasSuffix(u.Path, "/oauth/code/callback"):
+		default:
+			// Промежуточные страницы входа (через Google и т. п.) тоже несут
+			// code=, но этот код — не для Claude Code.
+			continue
+		}
+		return Callback{URL: t.URL, Code: code, State: q.Get("state"), Local: local}, true
 	}
 	return Callback{}, false
 }

@@ -43,7 +43,13 @@ func TestFindCallback(t *testing.T) {
 		t.Fatalf("localhost: %+v %v", cb, ok)
 	}
 	for _, none := range []string{`[]`, `not json`, `[{"type":"page","url":"https://claude.ai/login"}]`,
-		`[{"type":"page","url":"https://platform.claude.com/oauth/code/callback?error=access_denied"}]`} {
+		`[{"type":"page","url":"https://platform.claude.com/oauth/code/callback?error=access_denied"}]`,
+		// Промежуточные шаги входа через Google и чужие сайты — не код Claude Code.
+		`[{"type":"page","url":"https://claude.ai/login/google/callback?code=goog&state=s"}]`,
+		`[{"type":"page","url":"https://accounts.google.com/signin/oauth/callback?code=goog"}]`,
+		`[{"type":"page","url":"https://evil.example/oauth/code/callback?code=x"}]`,
+		`[{"type":"page","url":"http://platform.claude.com/oauth/code/callback?code=x"}]`,
+		`[{"type":"page","url":"https://claude.ai/oauth/authorize?code=true&client_id=x"}]`} {
 		if _, ok := FindCallback([]byte(none)); ok {
 			t.Errorf("найден код в %s", none)
 		}
