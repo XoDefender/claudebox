@@ -21,6 +21,10 @@ type Config struct {
 	// Primary — этот компьютер настраивал сервер по паролю root (первый
 	// компьютер). Второй компьютер настройку Claude сам не переносит.
 	Primary bool `json:"primary,omitempty"`
+	// ClaudeSynced — настройка Claude уже перенесена при первой настройке:
+	// повторная настройка её не трогает, чтобы не затереть более новую на
+	// сервере (заново — из меню).
+	ClaudeSynced bool `json:"claude_synced,omitempty"`
 	// Home — домашняя папка dev на сервере.
 	Home string `json:"home,omitempty"`
 	// SetupDone — настройка хоть раз дошла до конца.

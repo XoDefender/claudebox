@@ -200,16 +200,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 
 	// --- 4. Настройка Claude --------------------------------------------------
 	ui.Step(4, total, SetupSteps[3])
-	if cfg.Primary {
-		sr, err := o.SyncClaude(ctx, conn)
-		if err != nil {
-			ui.Warn("Настройка Claude не перенесена: " + err.Error() + ". Перенести позже: claudebox → «Перенести настройку Claude».")
-		} else {
-			ReportSync(ui, sr)
-		}
-	} else {
-		ui.Info("Второй компьютер свою настройку Claude сам не переносит, чтобы не затереть серверную более старой копией. Перенести: claudebox → «Перенести настройку Claude».")
-	}
+	o.setupClaudeConfig(ctx, conn, &cfg, ui)
 
 	// --- 5. Вход в Claude -----------------------------------------------------
 	ui.Step(5, total, SetupSteps[4])
@@ -254,6 +245,28 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	cfg.SetupDone = true
 	_ = o.Store.Save(cfg)
 	return res, nil
+}
+
+// setupClaudeConfig — шаг «Настройка Claude»: перенос с компьютера только
+// при первой настройке сервера с первого компьютера. Второй компьютер и
+// повторная настройка серверную настройку не трогают: она может быть новее.
+func (o *Ops) setupClaudeConfig(ctx context.Context, conn server.Server, cfg *config.Config, ui UI) {
+	const again = " Перенести: claudebox → «Перенести настройку Claude»."
+	switch {
+	case !cfg.Primary:
+		ui.Info("Второй компьютер свою настройку Claude сам не переносит, чтобы не затереть серверную более старой копией." + again)
+	case cfg.ClaudeSynced:
+		ui.Info("Настройка Claude уже перенесена при первой настройке — повторная её не трогает, чтобы не затереть более новую на сервере." + again)
+	default:
+		sr, err := o.SyncClaude(ctx, conn)
+		if err != nil {
+			ui.Warn("Настройка Claude не перенесена: " + err.Error() + "." + again)
+			return
+		}
+		ReportSync(ui, sr)
+		cfg.ClaudeSynced = true
+		_ = o.Store.Save(*cfg)
+	}
 }
 
 // AccountSuffix — « (почта)» после сообщения о входе, если почта известна.

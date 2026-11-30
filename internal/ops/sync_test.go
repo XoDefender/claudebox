@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"claudebox/internal/config"
 )
 
 func setupClaudeDir(t *testing.T, e *testEnv) string {
@@ -171,5 +173,44 @@ func TestSyncClaudeEmpty(t *testing.T) {
 	}
 	if res.Files != 0 || res.Settings {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// К20/К21: настройка Claude переносится при первой настройке сервера;
+// повторная настройка и второй компьютер серверную не трогают.
+func TestSetupClaudeConfigOnlyFirstTime(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	write(t, filepath.Join(e.ops.ClaudeDir, "CLAUDE.md"), "# с компьютера\n")
+	onServer := filepath.Join(e.srv.Home, ".claude", "CLAUDE.md")
+
+	second := config.Config{Addr: "x:22"}
+	e.ops.setupClaudeConfig(ctx, e.srv, &second, &recUI{})
+	if exists(onServer) {
+		t.Fatal("второй компьютер перенёс настройку")
+	}
+
+	cfg := config.Config{Addr: "x:22", Primary: true}
+	e.ops.setupClaudeConfig(ctx, e.srv, &cfg, &recUI{})
+	if read(t, onServer) != "# с компьютера\n" || !cfg.ClaudeSynced {
+		t.Fatalf("первая настройка не перенесла: %v", cfg)
+	}
+	if saved, _ := e.ops.Store.Load(); !saved.ClaudeSynced {
+		t.Fatal("отметка о переносе не сохранена")
+	}
+
+	write(t, onServer, "# новее, на сервере\n")
+	ui := &recUI{}
+	e.ops.setupClaudeConfig(ctx, e.srv, &cfg, ui)
+	if read(t, onServer) != "# новее, на сервере\n" {
+		t.Fatal("повторная настройка затёрла серверную настройку")
+	}
+	if !strings.Contains(strings.Join(ui.lines, "\n"), "Перенести настройку Claude") {
+		t.Fatalf("нет подсказки про меню: %v", ui.lines)
+	}
+
+	// Из меню перенос работает как раньше.
+	if _, err := e.ops.SyncClaude(ctx, e.srv); err != nil || read(t, onServer) != "# с компьютера\n" {
+		t.Fatalf("перенос из меню: %v", err)
 	}
 }
