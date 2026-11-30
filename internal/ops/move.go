@@ -34,6 +34,10 @@ type MovePlan struct {
 	// проект не под git или git на компьютере нет).
 	GitBefore []string
 	GitLocal  bool
+	// CRLFCheckout — git на компьютере выписывает файлы с CRLF
+	// (core.autocrlf=true или core.eol=crlf): CRLF в таких файлах — от
+	// checkout, а не правка ученика.
+	CRLFCheckout bool
 }
 
 // MoveResult — итог переноса.
@@ -88,6 +92,7 @@ func (o *Ops) PrepareMove(ctx context.Context, srv server.Server, folder string)
 		if before, err := gitStatus(ctx, git, abs); err == nil {
 			plan.GitBefore = before
 		}
+		plan.CRLFCheckout = gitCRLFCheckout(ctx, git, abs)
 		// Папки из списка пропуска, в которых git хранит файлы, переносятся:
 		// иначе git status на сервере показал бы их удалёнными.
 		if tracked, err := gitTrackedDirs(ctx, git, abs); err == nil {
@@ -159,8 +164,12 @@ func (o *Ops) Move(ctx context.Context, srv server.Server, plan *MovePlan, name 
 	if sourceIsWindows {
 		fromWindows = "1"
 	}
+	crlf := "0"
+	if plan.CRLFCheckout {
+		crlf = "1"
+	}
 	cmd := "bash -c " + server.Quote(scripts.ReceiveProject) + " claudebox-receive " +
-		server.Quote(base64.StdEncoding.EncodeToString([]byte(name))) + " " + fromWindows
+		server.Quote(base64.StdEncoding.EncodeToString([]byte(name))) + " " + fromWindows + " " + crlf
 	var out, errb bytes.Buffer
 	err, werr := sendPlan(ctx, srv, cmd, plan.Pack, func(done int64) {
 		if progress != nil {
@@ -277,6 +286,15 @@ func gitCmd(ctx context.Context, git, dir string, args ...string) *exec.Cmd {
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	hideWindow(cmd)
 	return cmd
+}
+
+// gitCRLFCheckout — git этой папки выписывает текстовые файлы с CRLF.
+func gitCRLFCheckout(ctx context.Context, git, dir string) bool {
+	get := func(key string) string {
+		out, _ := gitCmd(ctx, git, dir, "config", "--get", key).Output()
+		return strings.ToLower(strings.TrimSpace(string(out)))
+	}
+	return get("core.autocrlf") == "true" || get("core.eol") == "crlf"
 }
 
 func gitStatus(ctx context.Context, git, dir string) ([]string, error) {

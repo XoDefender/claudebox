@@ -243,6 +243,8 @@ func TestMoveGitStatusMatchesForWindowsProject(t *testing.T) {
 	write(t, filepath.Join(proj, "src", "app.js"), "a\nb\n")
 	write(t, filepath.Join(proj, "logo.bin"), "\x00\x01\r\n\x02")
 	write(t, filepath.Join(proj, "crlf-in-git.txt"), "kept\r\n")
+	write(t, filepath.Join(proj, ".gitattributes"), "*.bat text eol=crlf\n")
+	write(t, filepath.Join(proj, "start.bat"), "@echo off\r\necho hi\r\n")
 	os.Chmod(filepath.Join(proj, "run.sh"), 0o755)
 	gitRun(t, proj, nil, "init", "-q")
 	gitRun(t, proj, nil, "add", "-A")
@@ -256,7 +258,7 @@ func TestMoveGitStatusMatchesForWindowsProject(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", global)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	gitRun(t, proj, nil, "config", "core.filemode", "false")
-	for _, f := range []string{"run.sh", "README.md", "src/app.js", "logo.bin", "crlf-in-git.txt"} {
+	for _, f := range []string{"run.sh", "README.md", "src/app.js", "logo.bin", "crlf-in-git.txt", "start.bat"} {
 		os.Remove(filepath.Join(proj, f))
 	}
 	gitRun(t, proj, nil, "checkout", "--", ".")
@@ -306,11 +308,53 @@ func TestMoveGitStatusMatchesForWindowsProject(t *testing.T) {
 	if got := read(t, filepath.Join(dst, "crlf-in-git.txt")); got != "kept\r\n" {
 		t.Errorf("файл, который в git с CRLF, изменён: %q", got)
 	}
+	if got := read(t, filepath.Join(dst, "start.bat")); got != "@echo off\r\necho hi\r\n" {
+		t.Errorf("файл с eol=crlf в атрибутах изменён: %q", got)
+	}
 	// Сервер проверяется своим git, без настроек компьютера.
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(e.computer, "none"))
 	srvStatus := gitRun(t, dst, nil, "status", "--porcelain")
 	if strings.TrimSpace(srvStatus) != strings.TrimSpace(local) {
 		t.Errorf("статус на сервере %q, на компьютере %q", srvStatus, local)
+	}
+}
+
+// К24: на Windows без core.autocrlf CRLF в файле — правка ученика; файл
+// переезжает как есть, и git status на сервере показывает ту же правку.
+func TestMoveGitStatusMatchesForWindowsWithoutAutocrlf(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(e.computer, "none"))
+	proj := filepath.Join(e.computer, "plain")
+	write(t, filepath.Join(proj, "notes.txt"), "a\nb\n")
+	write(t, filepath.Join(proj, "same.txt"), "x\n")
+	gitRun(t, proj, nil, "init", "-q")
+	gitRun(t, proj, nil, "add", "-A")
+	gitRun(t, proj, nil, "commit", "-q", "-m", "init")
+	write(t, filepath.Join(proj, "notes.txt"), "a\r\nb\r\n") // ученик сохранил с CRLF
+	local := gitRun(t, proj, nil, "status", "--porcelain")
+	if !strings.Contains(local, " M notes.txt") {
+		t.Fatalf("подготовка: %q", local)
+	}
+	old := sourceIsWindows
+	sourceIsWindows = true
+	defer func() { sourceIsWindows = old }()
+	plan, err := e.ops.PrepareMove(ctx, e.srv, proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.CRLFCheckout {
+		t.Fatal("CRLF при checkout без core.autocrlf")
+	}
+	res, err := e.ops.Move(ctx, e.srv, plan, plan.Name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Mismatch) != 0 || len(res.GitAfter) != 1 {
+		t.Fatalf("mismatch %v, после %v", res.Mismatch, res.GitAfter)
+	}
+	if got := read(t, filepath.Join(e.srv.Home, "projects", "plain", "notes.txt")); got != "a\r\nb\r\n" {
+		t.Errorf("правка концов строк потеряна: %q", got)
 	}
 }
 

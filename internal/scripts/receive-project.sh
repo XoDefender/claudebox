@@ -3,10 +3,12 @@
 # рядом с ~/projects и только после полного успеха переименовывается в
 # ~/projects/<имя>: обрыв связи не оставляет полупроекта под именем проекта.
 #
-# Аргументы: $1 — имя проекта в base64, $2 — 1, если проект с Windows.
+# Аргументы: $1 — имя проекта в base64, $2 — 1, если проект с Windows,
+# $3 — 1, если git на компьютере выписывает файлы с CRLF (core.autocrlf).
 set -euo pipefail
 name="$(printf '%s' "$1" | base64 -d)"
 from_windows="${2:-0}"
+crlf_checkout="${3:-0}"
 projects="$HOME/projects"
 dest="$projects/$name"
 inc="$HOME/.claudebox/incoming"
@@ -46,18 +48,23 @@ if [ -d "$src/.git" ] && command -v git >/dev/null 2>&1; then
 		fi
 		# Файлы, которые лежат с CRLF только из-за core.autocrlf (в git — LF),
 		# приводятся к LF: так git status совпадает с компьютерным, а скрипты
-		# bash работают.
+		# bash работают. Если git компьютера CRLF не выписывает, CRLF — правка
+		# ученика, и файл переезжает как есть; файлы с eol=crlf в атрибутах и
+		# не текстовые — тоже.
 		conv="$tmp/converted.list"
 		: >"$conv"
-		git ls-files --eol -z 2>/dev/null | while IFS= read -r -d '' e; do
-			info="${e%%"$tab"*}"
-			path="${e#*"$tab"}"
-			set -- $info
-			if [ "${1:-}" = i/lf ] && [ "${2:-}" = w/crlf ] && [ -f "$path" ] && [ ! -L "$path" ]; then
-				perl -pi -e 's/\r\n/\n/g' -- "$path"
-				printf '%s\0' "$path" >>"$conv"
-			fi
-		done || true
+		if [ "$crlf_checkout" = 1 ]; then
+			git ls-files --eol -z 2>/dev/null | while IFS= read -r -d '' e; do
+				info="${e%%"$tab"*}"
+				path="${e#*"$tab"}"
+				case "$info" in *eol=crlf* | *-text* | *binary*) continue ;; esac
+				set -- $info
+				if [ "${1:-}" = i/lf ] && [ "${2:-}" = w/crlf ] && [ -f "$path" ] && [ ! -L "$path" ]; then
+					perl -pi -e 's/\r\n/\n/g' -- "$path"
+					printf '%s\0' "$path" >>"$conv"
+				fi
+			done || true
+		fi
 		# В индексе с Windows записан размер файла с CRLF: при другом размере
 		# git считает файл изменённым, не сверяя содержимое. Записи этих файлов
 		# ставятся заново (без данных о размере) — git сверит содержимое.
