@@ -77,6 +77,12 @@ func traceLoc(trace string) string {
 	return ""
 }
 
+// serverTZ — часовой пояс браузера на сервере; "" — страну узнать не
+// удалось (тогда уже созданный браузер остаётся как есть).
 func (o *Ops) serverTZ(ctx context.Context, srv server.Server) string {
-	return TimezoneFor(serverCountry(ctx, srv))
+	c := serverCountry(ctx, srv)
+	if c == "" {
+		return ""
+	}
+	return TimezoneFor(c)
 }

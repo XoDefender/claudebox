@@ -4,7 +4,9 @@
 # в ~/.claudebox/browser (входы на сайты сохраняются). Отладочный интерфейс
 # браузера слушает только внутри контейнера.
 #
-#   claudebox-browser ensure ЧАСОВОЙ_ПОЯС   создать контейнер (остаётся остановленным)
+#   claudebox-browser ensure [ЧАСОВОЙ_ПОЯС] создать контейнер (остаётся остановленным);
+#                                           работающий не трогается, без пояса —
+#                                           уже созданный тоже
 #   claudebox-browser start                 запустить и дождаться готовности
 #   claudebox-browser stop                  остановить
 #   claudebox-browser running               код 0, если работает
@@ -64,16 +66,22 @@ cdp() {
 
 case "${1:-}" in
 	ensure)
-		tz="${2:-Etc/UTC}"
-		conf="v$CONF_VERSION-$PORT-$tz"
+		tz="${2:-}"
 		mkdir -p "$DATA"
 		if docker container inspect "$NAME" >/dev/null 2>&1; then
+			# Работающий браузер (открыт вход или вкладка) переиспользуется.
+			running && exit 0
 			have="$(docker container inspect -f '{{index .Config.Labels "claudebox.config"}}' "$NAME" 2>/dev/null || true)"
-			if [ "$have" = "$conf" ]; then
-				exit 0
-			fi
+			case "$have" in
+				"v$CONF_VERSION-$PORT-${tz:-}") exit 0 ;;
+				# Пояс неизвестен (страну узнать не удалось): та же настройка
+				# с прежним поясом подходит.
+				"v$CONF_VERSION-$PORT-"*) [ -z "$tz" ] && exit 0 ;;
+			esac
 			docker rm -f "$NAME" >/dev/null
 		fi
+		tz="${tz:-Etc/UTC}"
+		conf="v$CONF_VERSION-$PORT-$tz"
 		docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q "$IMAGE" >/dev/null
 		docker create --name "$NAME" \
 			--label "claudebox.config=$conf" \
