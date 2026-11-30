@@ -168,13 +168,18 @@ func Verdicts(f Facts) []CheckItem {
 	}
 
 	if lost := strings.Fields(f["kept_lost"]); len(lost) > 0 {
-		first := lost[0]
-		port, proto, _ := strings.Cut(first, "/")
+		var compose, run []string
+		for _, pp := range lost {
+			port, proto, _ := strings.Cut(pp, "/")
+			binding := fmt.Sprintf("0.0.0.0:%s:%s/%s", port, port, proto)
+			compose = append(compose, `"`+binding+`"`)
+			run = append(run, "-p "+binding)
+		}
 		items = append(items, CheckItem{
-			Name: "Службы, открытые до установки",
+			Name: "Службы, открытые до установки", OK: true, Warn: true,
 			Text: strings.Join(lost, ", ") + " теперь слушает только на сервере — снаружи недоступно",
-			Fix: fmt.Sprintf("если это контейнер Docker (например, VPN), пересоздай его с адресом 0.0.0.0: в docker compose — ports: \"0.0.0.0:%s:%s/%s\", в docker run — -p 0.0.0.0:%s:%s/%s",
-				port, port, proto, port, port, proto),
+			Fix: "если это контейнер Docker (например, VPN), пересоздай его с адресом 0.0.0.0: в docker compose — ports: " +
+				strings.Join(compose, ", ") + "; в docker run — " + strings.Join(run, " "),
 		})
 	}
 
