@@ -14,15 +14,9 @@ import (
 // (ed25519, rsa, ecdsa); повторная вставка не дублирует. added=false — такой
 // ключ уже был.
 func (o *Ops) AddComputer(ctx context.Context, srv server.Server, line string) (added bool, key string, err error) {
-	norm, _, err := sshkeys.ParsePublicKey(line)
+	norm, err := ComputerKey(line)
 	if err != nil {
-		if errors.Is(err, sshkeys.ErrNotPublicKey) {
-			return false, "", &Problem{
-				What: "Это не строка с ключом компьютера",
-				Do:   "скопируй строку, которую показал claudebox setup на новом компьютере, — она начинается с ssh-ed25519",
-			}
-		}
-		return false, "", &Problem{What: capitalize(err.Error())}
+		return false, "", err
 	}
 	script := `set -eu
 key="$(cat)"
@@ -41,4 +35,20 @@ echo "@@added"`
 		return false, "", err
 	}
 	return strings.Contains(out, "@@added"), norm, nil
+}
+
+// ComputerKey проверяет строку с ключом нового компьютера (до подключения к
+// серверу) и возвращает её в обычном виде.
+func ComputerKey(line string) (string, error) {
+	norm, _, err := sshkeys.ParsePublicKey(line)
+	if err != nil {
+		if errors.Is(err, sshkeys.ErrNotPublicKey) {
+			return "", &Problem{
+				What: "Это не строка с ключом компьютера",
+				Do:   "скопируй строку, которую показал claudebox setup на новом компьютере, — она начинается с ssh-ed25519",
+			}
+		}
+		return "", &Problem{What: capitalize(err.Error())}
+	}
+	return norm, nil
 }

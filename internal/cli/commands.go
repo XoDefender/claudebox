@@ -416,6 +416,9 @@ func (a *app) cmdAddComputer(ctx context.Context, args []string) error {
 		}
 		line = s
 	}
+	if _, err := ops.ComputerKey(line); err != nil {
+		return err
+	}
 	srv, err := a.connect(ctx)
 	if err != nil {
 		return err
