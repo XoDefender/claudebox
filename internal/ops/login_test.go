@@ -56,29 +56,55 @@ func TestFindCallback(t *testing.T) {
 	}
 }
 
-// К11: блокировка по региону и проверка Cloudflare распознаются до входа.
+// К11: блокировка по региону и адрес, закрытый Cloudflare, распознаются до
+// входа — по ответу API Anthropic и стране сервера, без ложной тревоги.
 func TestParseReach(t *testing.T) {
 	cases := []struct {
-		in      string
-		blocked string
-		checked bool
+		api, country string
+		blocked      string
+		checked      bool
 	}{
-		{"HTTP/2 200 ", "", true},
-		{"HTTP/2 307  location: /login?returnTo=%2F ", "", true},
-		{"HTTP/2 307  location: https://www.anthropic.com/app-unavailable-in-region ", "region", true},
-		{"HTTP/1.1 302 Found  Location: https://claude.ai/app-unavailable-in-region ", "region", true},
-		{"HTTP/2 403  cf-mitigated: challenge ", "cloudflare", true},
-		{"HTTP/2 403 ", "cloudflare", true},
-		{"", "", false},
+		{"401 authentication_error", "DE", "", true},
+		{"400 invalid_request_error", "NL", "", true},
+		{"403 forbidden", "DE", "region", true},
+		{"403 ", "FI", "cloudflare", true},
+		{"401 authentication_error", "RU", "region", true},
+		{"000 ", "", "", false},
+		{"", "", "", false},
+		{"", "IR", "region", true},
 	}
 	for _, c := range cases {
-		r := ParseReach(c.in)
+		r := ParseReach(c.api, c.country)
 		if r.Blocked != c.blocked || r.Checked != c.checked {
-			t.Errorf("%q: %+v", c.in, r)
+			t.Errorf("%q %q: %+v", c.api, c.country, r)
 		}
 	}
 	if !strings.Contains(reachMessage("region"), "выбери другую локацию или провайдера") {
 		t.Error(reachMessage("region"))
+	}
+}
+
+// К11: проверка «вы не робот», которую claude.ai показывает адресу сервера,
+// видна по вкладке браузера сервера.
+func TestChallengeTab(t *testing.T) {
+	yes := []string{
+		`[{"type":"page","url":"https://claude.ai/login","title":"Just a moment..."}]`,
+		`[{"type":"page","url":"https://claude.ai/oauth/authorize?x","title":"Один момент…"}]`,
+	}
+	no := []string{
+		`[{"type":"page","url":"https://claude.ai/login","title":"Claude"}]`,
+		`[{"type":"page","url":"https://example.com/","title":"Just a moment..."}]`,
+		`not json`,
+	}
+	for _, s := range yes {
+		if !ChallengeTab([]byte(s)) {
+			t.Errorf("проверка не замечена: %s", s)
+		}
+	}
+	for _, s := range no {
+		if ChallengeTab([]byte(s)) {
+			t.Errorf("ложная проверка: %s", s)
+		}
 	}
 }
 

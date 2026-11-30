@@ -121,15 +121,17 @@ func Verdicts(f Facts) []CheckItem {
 		items = append(items, CheckItem{Name: "Claude Code", OK: true, Text: st.Version + ", вошёл" + AccountSuffix(st.Email)})
 	}
 
-	loc := traceLoc(f["trace"])
-	reach := ParseReach(f["reach"])
+	reach := reachOf(f)
+	loc := reach.Country
 	switch {
 	case reach.Blocked != "":
-		items = append(items, CheckItem{Name: "Страна глазами Claude", Text: CountryName(loc) + " — " + reachMessage(reach.Blocked), Fix: "смени локацию сервера или провайдера"})
+		where := CountryName(loc)
+		if where == "" {
+			where = "Страна не определена"
+		}
+		items = append(items, CheckItem{Name: "Страна глазами Claude", Text: where + " — " + reachMessage(reach.Blocked), Fix: "смени локацию сервера или провайдера: нужна страна, где Claude доступен (Германия, Нидерланды, Финляндия)"})
 	case loc == "":
 		items = append(items, CheckItem{Name: "Страна глазами Claude", Text: "сервер не смог открыть claude.ai", Fix: "проверь, что у сервера есть интернет; если claude.ai недоступен с него — смени локацию или провайдера"})
-	case loc == "RU" || loc == "BY" || loc == "CN" || loc == "IR":
-		items = append(items, CheckItem{Name: "Страна глазами Claude", Text: CountryName(loc) + " — Claude здесь недоступен", Fix: "нужен сервер в стране, где Claude доступен (Германия, Нидерланды, Финляндия)"})
 	default:
 		items = append(items, CheckItem{Name: "Страна глазами Claude", OK: true, Text: CountryName(loc)})
 	}

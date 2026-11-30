@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"claudebox/internal/scripts"
 	"claudebox/internal/server"
 )
 
@@ -28,7 +29,7 @@ type LoginResult struct {
 func reachMessage(reason string) string {
 	switch reason {
 	case "cloudflare":
-		return "Claude не пускает адрес этого сервера: Cloudflare требует проверку «вы не робот» — выбери другую локацию или провайдера"
+		return "Claude не пускает адрес этого сервера: Cloudflare закрыл к нему доступ — выбери другую локацию или провайдера"
 	default:
 		return "Claude не пускает адрес этого сервера (недоступен в этом регионе) — выбери другую локацию или провайдера"
 	}
@@ -38,34 +39,79 @@ func reachMessage(reason string) string {
 type Reach struct {
 	Checked bool   // ответ получен
 	Blocked string // "", region, cloudflare
-	Status  string
+	Status  string // код ответа API Anthropic
+	Country string // страна сервера глазами Cloudflare (DE)
 }
 
-var httpStatus = regexp.MustCompile(`HTTP/[0-9.]+ ([0-9]{3})`)
+// unsupportedCountries — страны, где Claude точно недоступен.
+var unsupportedCountries = map[string]bool{
+	"RU": true, "BY": true, "CN": true, "HK": true, "MO": true,
+	"IR": true, "KP": true, "SY": true, "CU": true,
+}
 
-// ParseReach разбирает заголовки ответа claude.ai/login, полученные с сервера.
-func ParseReach(headers string) Reach {
-	h := strings.ToLower(headers)
-	r := Reach{}
-	if m := httpStatus.FindAllStringSubmatch(headers, -1); len(m) > 0 {
-		r.Checked = true
-		r.Status = m[len(m)-1][1]
+// ParseReach разбирает ответ API Anthropic с сервера («код тип_ошибки»,
+// facts.sh) и страну сервера: из закрытой страны API отвечает 403 forbidden,
+// из открытой — 401 (нет ключа); 403 без ответа API — страница Cloudflare.
+func ParseReach(apiAnswer, country string) Reach {
+	r := Reach{Country: strings.ToUpper(strings.TrimSpace(country))}
+	f := strings.Fields(apiAnswer)
+	if len(f) > 0 && len(f[0]) == 3 && f[0] != "000" {
+		r.Checked, r.Status = true, f[0]
+		typ := ""
+		if len(f) > 1 {
+			typ = f[1]
+		}
+		switch {
+		case r.Status == "403" && typ == "forbidden":
+			r.Blocked = "region"
+		case r.Status == "403" && typ == "":
+			r.Blocked = "cloudflare"
+		}
 	}
-	switch {
-	case strings.Contains(h, "cf-mitigated: challenge") || strings.Contains(h, "cf-mitigated:challenge"):
-		r.Blocked = "cloudflare"
-	case strings.Contains(h, "unavailable-in-region") || strings.Contains(h, "app-unavailable") || (strings.Contains(h, "location:") && strings.Contains(h, "unavailable")):
-		r.Blocked = "region"
-	case r.Status == "403":
-		r.Blocked = "cloudflare"
+	if r.Blocked == "" && unsupportedCountries[r.Country] {
+		r.Checked, r.Blocked = true, "region"
 	}
 	return r
 }
 
+// reachOf — доступ к Claude по фактам с сервера.
+func reachOf(f map[string]string) Reach { return ParseReach(f["reach"], traceLoc(f["trace"])) }
+
 // CheckReach — проверка с самого сервера, пускает ли его Claude.
 func CheckReach(ctx context.Context, srv server.Server) Reach {
-	out, _ := server.Output(ctx, srv, `curl -sS -o /dev/null -D - --max-time 15 -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' https://claude.ai/login 2>/dev/null | grep -iE '^(HTTP/|location:|cf-mitigated:)' || true`)
-	return ParseReach(out)
+	out, _ := server.Output(ctx, srv, "bash -c "+server.Quote(scripts.Facts)+" claudebox-facts reach")
+	return reachOf(scanKV(out))
+}
+
+// challengeTitles — заголовки страницы проверки Cloudflare «вы не робот».
+var challengeTitles = []string{"just a moment", "attention required", "один момент", "verify you are human", "подтвердите, что вы человек"}
+
+// ChallengeTab — во вкладке claude.ai открыта проверка Cloudflare.
+func ChallengeTab(tabsJSON []byte) bool {
+	var tabs []struct {
+		URL   string `json:"url"`
+		Title string `json:"title"`
+	}
+	if json.Unmarshal(tabsJSON, &tabs) != nil {
+		return false
+	}
+	for _, t := range tabs {
+		u, err := url.Parse(t.URL)
+		if err != nil {
+			continue
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "claude.ai" && !strings.HasSuffix(host, ".claude.ai") && host != "claude.com" && !strings.HasSuffix(host, ".claude.com") {
+			continue
+		}
+		title := strings.ToLower(t.Title)
+		for _, c := range challengeTitles {
+			if strings.Contains(title, c) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var (
@@ -198,7 +244,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 		return nil, &Problem{What: reachMessage(reach.Blocked), Do: "смени локацию сервера в панели провайдера или возьми сервер у другого провайдера; страны, где Claude доступен, — на anthropic.com/supported-countries"}
 	}
 	if !reach.Checked {
-		ui.Warn("Сервер не смог открыть claude.ai — проверить доступ заранее не вышло, пробую войти")
+		ui.Warn("Сервер не смог связаться с Anthropic — проверить доступ заранее не вышло, пробую войти")
 	}
 	if st := o.authState(ctx, srv); ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -232,7 +278,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	}
 	ui.Note("Во вкладке " + b.URL + " открыт браузер сервера со страницей входа Claude. Войди в свой аккаунт — дальше всё произойдёт само. Ctrl+C — прервать вход.")
 
-	cb, err := waitCallback(ctx, srv)
+	cb, err := waitCallback(ctx, srv, ui)
 	if err != nil {
 		return nil, err
 	}
@@ -283,12 +329,27 @@ func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
 	return "", &Problem{What: "Claude Code на сервере не выдал ссылку входа", Do: "повтори: claudebox login", Detail: strings.TrimSpace(pane)}
 }
 
-func waitCallback(ctx context.Context, srv server.Server) (Callback, error) {
+// challengeWarnAfter — сколько вкладка claude.ai может стоять на проверке
+// Cloudflare, прежде чем ученик получит совет.
+var challengeWarnAfter = 30 * time.Second
+
+func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, error) {
 	deadline := time.Now().Add(loginUserWait)
+	var challengeSince time.Time
+	warned := false
 	for time.Now().Before(deadline) {
 		out, _ := server.Output(ctx, srv, browserHelper+` tabs 2>/dev/null || true`)
 		if cb, ok := FindCallback([]byte(out)); ok {
 			return cb, nil
+		}
+		switch {
+		case !ChallengeTab([]byte(out)):
+			challengeSince = time.Time{}
+		case challengeSince.IsZero():
+			challengeSince = time.Now()
+		case !warned && time.Since(challengeSince) >= challengeWarnAfter:
+			warned = true
+			ui.Warn("claude.ai показывает этому серверу проверку «вы не робот». Пройди её во вкладке; если она не проходит или повторяется — Claude не пускает адрес этого сервера: выбери другую локацию или провайдера.")
 		}
 		if err := sleepCtx(ctx, loginPoll); err != nil {
 			return Callback{}, err

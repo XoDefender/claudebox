@@ -260,7 +260,7 @@ esac`)
 	fakeBin(t, e.srv, "curl", `for a in "$@"; do
 case "$a" in
 *cdn-cgi/trace) printf 'fl=1\nip=203.0.113.10\nloc=DE\n'; exit 0 ;;
-*claude.ai/login) printf 'HTTP/2 200\r\ncontent-type: text/html\r\n\r\n'; exit 0 ;;
+*api.anthropic.com/*) printf '{"type":"error","error":{"type":"authentication_error","message":"x-api-key header is required"}}\n401'; exit 0 ;;
 esac
 done`)
 	for _, tool := range []string{"docker", "node", "npm", "tmux", "ffmpeg"} {
@@ -306,7 +306,7 @@ func TestVerdicts(t *testing.T) {
 	base := func() Facts {
 		return Facts{
 			"claude_version": "2.3.4", "auth_status": `{"loggedIn": true, "email": "a@b.c"}`,
-			"trace": "loc=NL", "reach": "HTTP/2 200", "mem": "16000000 9000000 0", "disk": "200000000 150000000",
+			"trace": "loc=NL", "reach": "401 authentication_error", "mem": "16000000 9000000 0", "disk": "200000000 150000000",
 			"missing_tools": "", "docker_ok": "1",
 		}
 	}
@@ -330,8 +330,8 @@ func TestVerdicts(t *testing.T) {
 		{"всё хорошо", func(Facts) {}, "Claude Code", true, false, "a@b.c"},
 		{"не установлен", func(f Facts) { f["claude_version"] = "" }, "Claude Code", false, false, "не установлен"},
 		{"не вошёл", func(f Facts) { f["auth_status"] = `{"loggedIn": false}`; f["credentials"] = "0" }, "Claude Code", false, false, "не вошёл"},
-		{"регион", func(f Facts) { f["reach"] = "HTTP/2 307 location: https://www.anthropic.com/app-unavailable-in-region" }, "Страна глазами Claude", false, false, "не пускает"},
-		{"cloudflare", func(f Facts) { f["reach"] = "HTTP/2 403 cf-mitigated: challenge" }, "Страна глазами Claude", false, false, "Cloudflare"},
+		{"регион", func(f Facts) { f["reach"] = "403 forbidden" }, "Страна глазами Claude", false, false, "не пускает"},
+		{"cloudflare", func(f Facts) { f["reach"] = "403 " }, "Страна глазами Claude", false, false, "Cloudflare"},
 		{"Россия", func(f Facts) { f["trace"] = "loc=RU" }, "Страна глазами Claude", false, false, "Россия"},
 		{"нет связи с claude.ai", func(f Facts) { f["trace"] = "" }, "Страна глазами Claude", false, false, "не смог"},
 		{"мало памяти", func(f Facts) { f["mem"] = "4000000 3000000 0" }, "Память", true, true, "меньше 8 ГБ"},

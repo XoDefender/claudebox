@@ -1,23 +1,41 @@
 # claudebox — факты о сервере для строки над меню и «Проверить».
-# Печатает строки ключ=значение. $1 = quick — без медленных проверок.
+# Печатает строки ключ=значение. $1: quick — без медленных проверок,
+# reach — только пускает ли Claude адрес сервера (перед входом).
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 mode="${1:-full}"
-UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
 one() { tr '\r\n' '  '; }
+
+# reach — «код тип_ошибки» ответа API Anthropic на запрос без ключа: из
+# страны, где Claude доступен, — 401 authentication_error, из закрытой —
+# 403 forbidden; 403 без ответа API — адрес закрыт Cloudflare. Сам claude.ai
+# для проверки не годится: он показывает проверку любому curl.
+reach() {
+	local out
+	out="$(tmo 20 curl -sS --max-time 15 -w '\n%{http_code}' -X POST -H 'content-type: application/json' -d '{}' https://api.anthropic.com/v1/messages 2>/dev/null)"
+	printf '%s %s\n' "$(printf '%s' "$out" | tail -n 1)" \
+		"$(printf '%s' "$out" | grep -o '"type" *: *"[a-z_]*"' | tail -n 1 | sed 's/.*"\([a-z_]*\)"$/\1/')"
+}
+trace() { tmo 10 curl -sS --max-time 8 https://claude.ai/cdn-cgi/trace 2>/dev/null | one; }
+
+if [ "$mode" = reach ]; then
+	printf 'reach=%s\n' "$(reach)"
+	printf 'trace=%s\n' "$(trace)"
+	exit 0
+fi
 
 v="$(tmo 20 claude --version 2>/dev/null | head -1)"
 printf 'claude_version=%s\n' "$v"
 if [ -s "$HOME/.claude/.credentials.json" ]; then echo 'credentials=1'; else echo 'credentials=0'; fi
 printf 'account_email=%s\n' "$(grep -o '"emailAddress"[[:space:]]*:[[:space:]]*"[^"]*"' "$HOME/.claude.json" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
-printf 'trace=%s\n' "$(tmo 10 curl -sS --max-time 8 https://claude.ai/cdn-cgi/trace 2>/dev/null | one)"
+printf 'trace=%s\n' "$(trace)"
 if [ "$mode" = quick ]; then
 	exit 0
 fi
 if [ -n "$v" ]; then
 	printf 'auth_status=%s\n' "$(tmo 30 claude auth status 2>/dev/null | one)"
 fi
-printf 'reach=%s\n' "$(tmo 20 curl -sS -o /dev/null -D - --max-time 15 -A "$UA" https://claude.ai/login 2>/dev/null | grep -iE '^(HTTP/|location:|cf-mitigated:)' | one)"
+printf 'reach=%s\n' "$(reach)"
 printf 'mem=%s\n' "$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} /^SwapTotal:/ {s=$2} END {print t+0, a+0, s+0}' "${CLAUDEBOX_MEMINFO:-/proc/meminfo}" 2>/dev/null)"
 printf 'disk=%s\n' "$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $2, $4}')"
 printf 'cpus=%s\n' "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"
