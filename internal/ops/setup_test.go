@@ -26,6 +26,9 @@ type recUI struct {
 	asked    int
 	confirm  bool
 	shown    string
+	// interruptAfter — через сколько «ученик нажмёт Ctrl+C» в прерываемом
+	// участке; 0 — не нажмёт.
+	interruptAfter time.Duration
 }
 
 func (u *recUI) add(s string)                       { u.mu.Lock(); u.lines = append(u.lines, s); u.mu.Unlock() }
@@ -38,6 +41,9 @@ func (u *recUI) AskPassword(string) (string, error) { u.asked++; return u.passwo
 func (u *recUI) Confirm(q string) bool              { u.add("confirm " + q); return u.confirm }
 func (u *recUI) ShowNewComputerKey(pub, cmd string) { u.shown = pub + "\n" + cmd }
 func (u *recUI) Interruptible(ctx context.Context) (context.Context, context.CancelFunc) {
+	if u.interruptAfter > 0 {
+		return context.WithTimeout(ctx, u.interruptAfter)
+	}
 	return context.WithCancel(ctx)
 }
 func (u *recUI) text() string { u.mu.Lock(); defer u.mu.Unlock(); return strings.Join(u.lines, "\n") }
@@ -181,13 +187,12 @@ func TestConnectForSetupNewComputerWaitsForKey(t *testing.T) {
 	if !strings.Contains(ui.text(), "Ключ этого компьютера добавлен") {
 		t.Errorf("ui: %s", ui.text())
 	}
-	// Отмена ожидания — понятная остановка.
+	// Ctrl+C во время ожидания — понятная остановка с тем, что делать.
 	d.fn = func(o server.DialOptions, n int) error { return authFail(false) }
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	_, _, err = o.connectForSetup(ctx, cfg.Addr, key, &cfg, ui)
+	ui.interruptAfter = 50 * time.Millisecond
+	_, _, err = o.connectForSetup(context.Background(), cfg.Addr, key, &cfg, ui)
 	var p *Problem
-	if !errors.As(err, &p) || !strings.Contains(p.What, "отменено") {
+	if !errors.As(err, &p) || !strings.Contains(p.What, "отменено") || p.Do == "" {
 		t.Fatalf("отмена: %v", err)
 	}
 }

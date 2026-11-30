@@ -22,7 +22,7 @@ for p in "$d"/*; do
 done
 exit 0`)
 	if err != nil {
-		return nil, err
+		return nil, serverProblem("Не удалось получить список проектов на сервере", err)
 	}
 	var names []string
 	for _, l := range strings.Split(out, "\n") {
@@ -90,7 +90,7 @@ func (o *Ops) SessionName(ctx context.Context, srv server.Server, folder string)
 	}
 	out, err := server.Output(ctx, srv, sessionHelper+` --name `+server.Quote(folder))
 	if err != nil {
-		return "", err
+		return "", serverProblem("Не удалось узнать сессию долгой задачи на сервере", err)
 	}
 	return strings.TrimSpace(out), nil
 }

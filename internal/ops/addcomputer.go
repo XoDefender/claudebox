@@ -32,7 +32,7 @@ printf '%s\n' "$key" >> "$f"
 echo "@@added"`
 	out, err := server.OutputIn(ctx, srv, script, strings.NewReader(norm))
 	if err != nil {
-		return false, "", err
+		return false, "", serverProblem("Не удалось добавить ключ компьютера на сервер", err)
 	}
 	return hasEvent(out, "added"), norm, nil
 }

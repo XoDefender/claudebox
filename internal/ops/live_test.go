@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,9 @@ const livePassword = "claudebox-root-pass"
 type liveUI struct {
 	t   *testing.T
 	log *liveLog
+	// waits — сколько первых прерываемых участков ждать как есть (ожидание
+	// ключа нового компьютера); остальные (вход в Claude) прерываются сразу.
+	waits *int32
 }
 
 // liveLog — что установка сказала ученику.
@@ -72,6 +76,9 @@ func (u liveUI) ShowNewComputerKey(pub, cmd string) {
 // проверяется и К15 (установка заканчивается без входа).
 func (u liveUI) Interruptible(ctx context.Context) (context.Context, context.CancelFunc) {
 	c, cancel := context.WithCancel(ctx)
+	if u.waits != nil && atomic.AddInt32(u.waits, -1) >= 0 {
+		return c, cancel
+	}
 	cancel()
 	return c, cancel
 }
@@ -169,7 +176,7 @@ docker port vpn`)
 
 	// Оборванная настройка: связь рвётся посреди установки пакетов.
 	cut, cancel := context.WithTimeout(ctx, 40*time.Second)
-	_, err := o.Setup(cut, addr, liveUI{t, said})
+	_, err := o.Setup(cut, addr, liveUI{t: t, log: said})
 	cancel()
 	if err == nil {
 		t.Log("настройка успела закончиться до обрыва")
@@ -179,7 +186,7 @@ docker port vpn`)
 
 	// Повторный запуск доводит до конца.
 	start := time.Now()
-	res, err := o.Setup(ctx, addr, liveUI{t, said})
+	res, err := o.Setup(ctx, addr, liveUI{t: t, log: said})
 	if err != nil {
 		var p *Problem
 		if errors.As(err, &p) {
@@ -293,9 +300,24 @@ docker port vpn`)
 		t.Error("нет профиля терминала долгой задачи")
 	}
 
+	// Повторной настройке снова есть что поменять в daemon.json (как после
+	// обновления Docker): контейнеры, созданные учеником после первой
+	// настройки, не должны открыться наружу.
+	docker(t, "exec", vps, "bash", "-c", `python3 - <<'PY'
+import json
+p = "/etc/docker/daemon.json"
+c = json.load(open(p))
+c.pop("default-network-opts", None)
+json.dump(c, open(p, "w"))
+PY
+systemctl restart docker && docker start pg app >/dev/null`)
+
 	// К10: третий запуск на настроенном сервере проходит без ошибок и ничего не ломает.
-	if _, err := o.Setup(ctx, addr, liveUI{t, nil}); err != nil {
+	if _, err := o.Setup(ctx, addr, liveUI{t: t}); err != nil {
 		t.Fatalf("повторная настройка: %v", err)
+	}
+	if p := run("docker port pg"); strings.Contains(p, "0.0.0.0") || !strings.Contains(p, "127.0.0.1:5432") {
+		t.Errorf("повторная настройка открыла наружу контейнер ученика: %s", p)
 	}
 	if n := run("grep -c claudebox ~/.ssh/authorized_keys"); n != "1" {
 		t.Errorf("ключ claudebox в authorized_keys %s раз", n)
@@ -310,7 +332,8 @@ docker port vpn`)
 	key2, _, _ := sshkeys.EnsureKey(o2.SSHDir, sshkeys.Comment(o2.Hostname))
 	done := make(chan error, 1)
 	go func() {
-		_, err := o2.Setup(ctx, addr, liveUI{t, nil})
+		waits := int32(1) // ожидание ключа — до конца, вход в Claude — прерван
+		_, err := o2.Setup(ctx, addr, liveUI{t: t, waits: &waits})
 		done <- err
 	}()
 	time.Sleep(8 * time.Second)

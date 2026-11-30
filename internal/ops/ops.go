@@ -107,6 +107,18 @@ func problem(what, do string, detail error) *Problem {
 	return p
 }
 
+// serverProblem — команда claudebox на сервере не выполнилась (обычно
+// оборвалась связь).
+func serverProblem(what string, err error) *Problem {
+	return problem(what, "проверь связь с сервером (claudebox check) и повтори", err)
+}
+
+// configProblem — не читаются или не пишутся свои настройки на компьютере.
+func (o *Ops) configProblem(err error) *Problem {
+	return problem("Не удалось прочитать или записать настройки claudebox на компьютере",
+		"проверь, что папка "+o.Store.Dir+" доступна для записи, и повтори", err)
+}
+
 // ErrNotSetUp — claudebox на этом компьютере ещё не настроен.
 var ErrNotSetUp = &Problem{
 	What: "claudebox на этом компьютере ещё не настроен",
@@ -117,14 +129,14 @@ var ErrNotSetUp = &Problem{
 func (o *Ops) connectSSH(ctx context.Context) (server.Server, error) {
 	cfg, err := o.Store.Load()
 	if err != nil {
-		return nil, err
+		return nil, o.configProblem(err)
 	}
 	if cfg.Addr == "" {
 		return nil, ErrNotSetUp
 	}
 	key, _, err := sshkeys.EnsureKey(o.SSHDir, sshkeys.Comment(o.Hostname))
 	if err != nil {
-		return nil, err
+		return nil, problem("Не удалось прочитать ключ claudebox в папке "+o.SSHDir, "проверь, что папка доступна, и запусти claudebox setup", err)
 	}
 	srv, err := o.DialSSH(ctx, server.DialOptions{Addr: cfg.Addr, User: "dev", Signer: key.Signer, HostKey: savedHostKey(cfg.HostKey)})
 	if err != nil {
@@ -182,11 +194,11 @@ func HostOf(addr string) string {
 func remoteHome(ctx context.Context, srv server.Server) (string, error) {
 	out, err := server.Output(ctx, srv, `printf '%s' "$HOME"`)
 	if err != nil {
-		return "", err
+		return "", serverProblem("Не удалось узнать домашнюю папку на сервере", err)
 	}
 	h := strings.TrimSpace(out)
 	if h == "" {
-		return "", errors.New("на сервере не определилась домашняя папка")
+		return "", serverProblem("На сервере не определилась домашняя папка", errors.New("пустой $HOME"))
 	}
 	return h, nil
 }

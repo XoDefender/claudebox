@@ -250,7 +250,11 @@ except ValueError:
     print("invalid")
     sys.exit(0)
 changed = False
-if cfg.get("ip") != "127.0.0.1":
+# first — порты на петлю переводятся впервые: только тогда контейнеры без
+# явного адреса публиковали порты наружу, и их надо закрепить открытыми.
+# Позже такие контейнеры создавал уже ученик — на петле, и трогать их нельзя.
+first = cfg.get("ip") != "127.0.0.1"
+if first:
     cfg["ip"] = "127.0.0.1"
     changed = True
 if major >= 24:
@@ -264,21 +268,23 @@ if changed:
         json.dump(cfg, f, indent=2)
         f.write("\n")
     os.replace(path + ".tmp", path)
-    print("changed")
+    print("changed-first" if first else "changed")
 else:
     print("same")
 PY
 	)"
 	case "$dj_state" in
 		invalid) ev "warn docker-daemon-json-invalid" ;;
-		changed)
-			# Контейнеры, которые уже публиковали порты наружу (например, свой
-			# VPN), остаются открытыми: их адрес публикации закрепляется явно.
-			local running pin root_dir id kept
+		changed | changed-first)
+			# Контейнеры, которые до установки публиковали порты наружу
+			# (например, свой VPN), остаются открытыми: их адрес публикации
+			# закрепляется явно. Только при первом переводе на петлю.
+			local running pin root_dir id kept ids=""
 			running="$(docker ps -q 2>/dev/null || true)"
 			pin=""
 			kept=""
-			for id in $(docker ps -aq 2>/dev/null || true); do
+			if [ "$dj_state" = changed-first ]; then ids="$(docker ps -aq 2>/dev/null || true)"; fi
+			for id in $ids; do
 				if docker inspect -f '{{json .HostConfig.PortBindings}}' "$id" 2>/dev/null | grep -q '"HostIp":""'; then
 					pin="$pin $id"
 					# имя|порт:порт/протокол,…|файл compose — что сказать ученику.

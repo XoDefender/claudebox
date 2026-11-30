@@ -122,7 +122,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	res.Addr = addr
 	cfg, err := o.Store.Load()
 	if err != nil {
-		return nil, err
+		return nil, o.configProblem(err)
 	}
 	if cfg.Addr != "" && cfg.Addr != addr {
 		if !ui.Confirm(fmt.Sprintf("Этот компьютер подключён к серверу %s. Переключить его на %s?", HostOf(cfg.Addr), HostOf(addr))) {
@@ -142,7 +142,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 		cfg.Primary = true
 	}
 	if err := o.Store.Save(cfg); err != nil {
-		return nil, err
+		return nil, o.configProblem(err)
 	}
 
 	if err := preflight(ctx, conn); err != nil {
@@ -343,11 +343,17 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 	// Сервер пароль не принимает — он уже настроен. Новый компьютер
 	// добавляется ключом через веб-консоль или «Добавить компьютер».
 	ui.ShowNewComputerKey(key.Public, ConsoleCommand(key.Public))
+	// Ожидание прерывается Ctrl+C — с советом, что делать дальше.
+	wctx, cancel := ui.Interruptible(ctx)
+	defer cancel()
 	t := time.NewTicker(newComputerPoll)
 	defer t.Stop()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-wctx.Done():
+			if ctx.Err() != nil {
+				return nil, false, ctx.Err()
+			}
 			return nil, false, &Problem{What: "Подключение нового компьютера отменено", Do: "когда ключ будет добавлен, запусти claudebox setup ещё раз"}
 		case <-t.C:
 		}
