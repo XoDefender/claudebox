@@ -229,10 +229,10 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 				return nil, ctx.Err()
 			}
 			var p *Problem
-			if errors.As(err, &p) {
-				ui.Warn(p.Error())
-			} else if lctx.Err() != nil {
+			if lctx.Err() != nil {
 				ui.Warn("Вход в Claude прерван")
+			} else if errors.As(err, &p) {
+				ui.Warn(p.Error())
 			} else {
 				ui.Warn("Вход в Claude не завершён: " + err.Error())
 			}

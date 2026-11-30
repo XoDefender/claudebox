@@ -185,13 +185,18 @@ const loginTmux = `tmux -L claudebox-login`
 func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
 	ui.Note("Проверяю, пускает ли Claude адрес сервера…")
 	reach := CheckReach(ctx, srv)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if reach.Blocked != "" {
 		return nil, &Problem{What: reachMessage(reach.Blocked), Do: "смени локацию сервера в панели провайдера или возьми сервер у другого провайдера; страны, где Claude доступен, — на anthropic.com/supported-countries"}
 	}
 	if !reach.Checked {
 		ui.Warn("Сервер не смог открыть claude.ai — проверить доступ заранее не вышло, пробую войти")
 	}
-	if st := o.authState(ctx, srv); !st.Installed {
+	if st := o.authState(ctx, srv); ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if !st.Installed {
 		return nil, &Problem{What: "Claude Code на сервере не установлен", Do: "запусти claudebox setup"}
 	}
 

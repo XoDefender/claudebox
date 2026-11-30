@@ -43,12 +43,18 @@ var commands = []command{
 // Main — точка входа. Возвращает код выхода.
 func Main(args []string) int {
 	prepareConsole()
-	t := newTerm()
 	env, err := ops.DefaultEnv()
 	if err != nil {
-		t.Fail("Не удалось определить папки пользователя: " + err.Error())
+		newTerm().Fail("Не удалось определить папки пользователя: " + err.Error())
 		return 1
 	}
+	return Run(args, env)
+}
+
+// Run выполняет команду в окружении env (в тестах — с подменённым рабочим
+// столом и временными папками).
+func Run(args []string, env ops.Env) int {
+	t := newTerm()
 	a := &app{t: t, ops: ops.New(env), sig: newInterrupts(t)}
 	ctx := context.Background()
 

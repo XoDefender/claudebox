@@ -210,7 +210,6 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 	res, err := a.ops.Move(ctx, srv, plan, name, func(done, total int64) {
 		t.Progress("Перенос", done, total, ops.FormatBytes)
 	})
-	t.Progress("Перенос", plan.Pack.Bytes, plan.Pack.Bytes, ops.FormatBytes)
 	if errors.Is(err, ops.ErrNameTaken) {
 		return &ops.Problem{What: "Пока шёл перенос, на сервере появился проект «" + name + "» — серверный не тронут", Do: "запусти перенос ещё раз"}
 	}

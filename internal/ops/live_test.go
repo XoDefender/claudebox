@@ -77,7 +77,7 @@ func startVPS(t *testing.T) (addr, name string) {
 	port := freePort(t)
 	name = fmt.Sprintf("claudebox-live-%d", port)
 	docker(t, "run", "-d", "--name", name, "--privileged", "--cgroupns=host",
-		"-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "-v", "/var/lib/docker",
+		"-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "-v", "/var/lib/docker", "-v", "/var/lib/containerd",
 		"--tmpfs", "/run", "--tmpfs", "/run/lock",
 		"-p", fmt.Sprintf("127.0.0.1:%d:22", port), tag)
 	if os.Getenv("CLAUDEBOX_LIVE_KEEP") == "" {
@@ -118,7 +118,11 @@ func liveOps(t *testing.T, comp string) *Ops {
 func TestLiveSetup(t *testing.T) {
 	t.Setenv("CLAUDEBOX_SKIP_BROWSER", "1")
 	addr, vps := startVPS(t)
-	comp := t.TempDir()
+	t.Logf("сервер: %s (%s)", addr, vps)
+	comp := os.Getenv("CLAUDEBOX_LIVE_COMPUTER") // папка «компьютера», если её надо сохранить
+	if comp == "" {
+		comp = t.TempDir()
+	}
 	write(t, filepath.Join(comp, ".claude", "skills", "hello", "SKILL.md"), "hello skill\n")
 	write(t, filepath.Join(comp, ".claude", "CLAUDE.md"), "# правила\n")
 	o := liveOps(t, comp)
@@ -205,6 +209,9 @@ func TestLiveSetup(t *testing.T) {
 	}
 	if strings.Count(ufw, "51820/udp") > 2 { // v4 + v6
 		t.Errorf("правила задвоены:\n%s", ufw)
+	}
+	if strings.Contains(ufw, "keep sshd") || strings.Contains(ufw, "keep systemd") {
+		t.Errorf("SSH записан как служба ученика:\n%s", ufw)
 	}
 
 	// К8: порт контейнера — только на петле сервера (и в сети по умолчанию, и в своей сети).
