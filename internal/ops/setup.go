@@ -20,6 +20,10 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// newComputerPoll — как часто новый компьютер пробует войти по ключу, пока
+// его добавляют.
+var newComputerPoll = 5 * time.Second
+
 // SetupSteps — шаги установки, как их видит ученик.
 var SetupSteps = []string{"Ключ", "Сервер", "Claude Code", "Настройка Claude", "Вход в Claude", "VS Code"}
 
@@ -320,7 +324,7 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 	// Сервер пароль не принимает — он уже настроен. Новый компьютер
 	// добавляется ключом через веб-консоль или «Добавить компьютер».
 	ui.ShowNewComputerKey(key.Public, ConsoleCommand(key.Public))
-	t := time.NewTicker(5 * time.Second)
+	t := time.NewTicker(newComputerPoll)
 	defer t.Stop()
 	for {
 		select {

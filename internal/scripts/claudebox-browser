@@ -50,7 +50,11 @@ case "${1:-}" in
 			"$IMAGE" >/dev/null
 		;;
 	start)
-		docker start "$NAME" >/dev/null
+		if [ "$(docker container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" != true ]; then
+			# Замок профиля от прошлого запуска, остановленного не до конца.
+			rm -f "$DATA/chromium-profile/Singleton"* 2>/dev/null || true
+			docker start "$NAME" >/dev/null
+		fi
 		for _ in $(seq 1 120); do
 			code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)"
 			if [ "$code" = 200 ] && cdp "curl -fsS http://127.0.0.1:$CDP/json/version" >/dev/null; then

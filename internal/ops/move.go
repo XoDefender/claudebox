@@ -48,6 +48,10 @@ type MoveResult struct {
 	Skipped  []string
 }
 
+// sourceIsWindows — проект переносится с Windows: битов запуска у файлов нет,
+// их ставит сервер по режиму в git (в тестах подменяется).
+var sourceIsWindows = runtime.GOOS == "windows"
+
 // ErrNameTaken — проект с таким именем уже есть на сервере.
 var ErrNameTaken = errors.New("проект с таким именем уже есть на сервере")
 
@@ -152,7 +156,7 @@ func (o *Ops) Move(ctx context.Context, srv server.Server, plan *MovePlan, name 
 		return nil, &Problem{What: "Имя проекта «" + name + "» не подходит для сервера", Do: "переименуй папку и повтори"}
 	}
 	fromWindows := "0"
-	if runtime.GOOS == "windows" {
+	if sourceIsWindows {
 		fromWindows = "1"
 	}
 	pr, pw := io.Pipe()

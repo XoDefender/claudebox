@@ -47,14 +47,24 @@ if [ -d "$src/.git" ] && command -v git >/dev/null 2>&1; then
 		# Файлы, которые лежат с CRLF только из-за core.autocrlf (в git — LF),
 		# приводятся к LF: так git status совпадает с компьютерным, а скрипты
 		# bash работают.
+		conv="$tmp/converted.list"
+		: >"$conv"
 		git ls-files --eol -z 2>/dev/null | while IFS= read -r -d '' e; do
 			info="${e%%"$tab"*}"
 			path="${e#*"$tab"}"
 			set -- $info
 			if [ "${1:-}" = i/lf ] && [ "${2:-}" = w/crlf ] && [ -f "$path" ] && [ ! -L "$path" ]; then
 				perl -pi -e 's/\r\n/\n/g' -- "$path"
+				printf '%s\0' "$path" >>"$conv"
 			fi
 		done || true
+		# В индексе с Windows записан размер файла с CRLF: при другом размере
+		# git считает файл изменённым, не сверяя содержимое. Записи этих файлов
+		# ставятся заново (без данных о размере) — git сверит содержимое.
+		if [ -s "$conv" ]; then
+			xargs -0 env GIT_LITERAL_PATHSPECS=1 git ls-files -s -z -- <"$conv" 2>/dev/null |
+				git update-index -z --index-info 2>/dev/null || true
+		fi
 		echo "@@status-begin"
 		git -c core.quotepath=false status --porcelain 2>/dev/null || true
 		echo "@@status-end"
