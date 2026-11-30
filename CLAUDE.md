@@ -20,7 +20,10 @@ claudebox — программа на компьютере ученика VibeCa
   `live`) поднимает одноразовый Ubuntu с systemd в Docker:
   `tools/go test -tags live -run TestLiveSetup -v -timeout 60m ./internal/ops/`
   (`CLAUDEBOX_LIVE_BASE=debian:12` — другой образ, `CLAUDEBOX_LIVE_KEEP=1` —
-  не удалять контейнер).
+  не удалять контейнер, `CLAUDEBOX_LIVE_COMPUTER=<папка>` — оставить «компьютер»,
+  `CLAUDEBOX_LIVE_PREDOCKER=0` — без Docker на сервере до установки). Команды
+  CLI против оставленного сервера:
+  `CLAUDEBOX_SMOKE_COMPUTER=<папка> tools/go test -tags live -run TestLiveCommands -v ./internal/cli/`.
 - Код для Windows пишется на маке вслепую: проверка — `GOOS=windows
   GOARCH=amd64` (и `arm64`) `tools/go vet ./...`; живьём — на стенде Windows.
 - Релиз: `tools/build [версия]` кладёт в `dist/` четыре сборки, `install.sh`,

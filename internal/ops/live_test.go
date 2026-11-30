@@ -5,7 +5,9 @@
 //
 //	tools/go test -tags live -run TestLiveSetup -v -timeout 60m ./internal/ops/
 //
-// Базовый образ — CLAUDEBOX_LIVE_BASE (по умолчанию ubuntu:24.04).
+// Базовый образ — CLAUDEBOX_LIVE_BASE (по умолчанию ubuntu:24.04). До
+// установки на «VPS» ставится Docker с контейнером, открытым наружу (как свой
+// VPN), — CLAUDEBOX_LIVE_PREDOCKER=0 проверяет установку Docker с нуля.
 package ops
 
 import (
@@ -17,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,10 +30,33 @@ import (
 
 const livePassword = "claudebox-root-pass"
 
-type liveUI struct{ t *testing.T }
+type liveUI struct {
+	t   *testing.T
+	log *liveLog
+}
+
+// liveLog — что установка сказала ученику.
+type liveLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *liveLog) add(s string) {
+	if l != nil {
+		l.mu.Lock()
+		l.lines = append(l.lines, s)
+		l.mu.Unlock()
+	}
+}
+
+func (l *liveLog) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
 
 func (u liveUI) Step(n, total int, title string) { u.t.Logf("[%d/%d] %s", n, total, title) }
-func (u liveUI) Info(m string)                   { u.t.Log("✓ " + m) }
+func (u liveUI) Info(m string)                   { u.log.add(m); u.t.Log("✓ " + m) }
 func (u liveUI) Warn(m string)                   { u.t.Log("! " + m) }
 func (u liveUI) Note(m string)                   { u.t.Log("· " + m) }
 func (u liveUI) Progress(string, int64, int64)   {}
@@ -130,9 +156,20 @@ func TestLiveSetup(t *testing.T) {
 	o := liveOps(t, comp)
 	ctx := context.Background()
 
+	// История 7: до установки на сервере в Docker работает свой VPN, открытый
+	// наружу.
+	preDocker := os.Getenv("CLAUDEBOX_LIVE_PREDOCKER") != "0"
+	if preDocker {
+		docker(t, "exec", vps, "bash", "-c", `export DEBIAN_FRONTEND=noninteractive
+apt-get update -q >/dev/null && apt-get install -y -q docker.io >/dev/null &&
+systemctl start docker && docker run -d --name vpn --restart unless-stopped -p 51830:51830/udp busybox sleep 999999 >/dev/null &&
+docker port vpn`)
+	}
+	said := &liveLog{}
+
 	// Оборванная настройка: связь рвётся посреди установки пакетов.
 	cut, cancel := context.WithTimeout(ctx, 40*time.Second)
-	_, err := o.Setup(cut, addr, liveUI{t})
+	_, err := o.Setup(cut, addr, liveUI{t, said})
 	cancel()
 	if err == nil {
 		t.Log("настройка успела закончиться до обрыва")
@@ -142,7 +179,7 @@ func TestLiveSetup(t *testing.T) {
 
 	// Повторный запуск доводит до конца.
 	start := time.Now()
-	res, err := o.Setup(ctx, addr, liveUI{t})
+	res, err := o.Setup(ctx, addr, liveUI{t, said})
 	if err != nil {
 		var p *Problem
 		if errors.As(err, &p) {
@@ -229,6 +266,19 @@ func TestLiveSetup(t *testing.T) {
 		t.Errorf("порт контейнера в своей сети открыт наружу: %s", ports)
 	}
 
+	// История 7: VPN ученика, открытый до установки, открыт и работает, а
+	// установка назвала его и что указать при пересоздании.
+	if preDocker {
+		vpnPort := run("docker port vpn")
+		t.Logf("порт VPN ученика: %s", strings.ReplaceAll(vpnPort, "\n", "; "))
+		if !strings.Contains(vpnPort, "0.0.0.0:51830") || run("docker inspect -f '{{.State.Running}}' vpn") != "true" {
+			t.Errorf("VPN ученика закрыт или остановлен: %s", vpnPort)
+		}
+		if s := said.text(); !strings.Contains(s, "контейнер vpn") || !strings.Contains(s, "0.0.0.0:51830:51830/udp") {
+			t.Errorf("установка не назвала VPN ученика:\n%s", s)
+		}
+	}
+
 	// К20: настройка Claude перенесена.
 	if run("cat ~/.claude/skills/hello/SKILL.md") != "hello skill" {
 		t.Error("скилл не перенесён")
@@ -244,14 +294,14 @@ func TestLiveSetup(t *testing.T) {
 	}
 
 	// К10: третий запуск на настроенном сервере проходит без ошибок и ничего не ломает.
-	if _, err := o.Setup(ctx, addr, liveUI{t}); err != nil {
+	if _, err := o.Setup(ctx, addr, liveUI{t, nil}); err != nil {
 		t.Fatalf("повторная настройка: %v", err)
 	}
 	if n := run("grep -c claudebox ~/.ssh/authorized_keys"); n != "1" {
 		t.Errorf("ключ claudebox в authorized_keys %s раз", n)
 	}
-	if run("docker ps --format '{{.Names}}' | sort | tr '\\n' ' '") != "app pg" {
-		t.Error("контейнеры ученика не пережили повторную настройку")
+	if names := run("docker ps --format '{{.Names}}' | sort | tr '\\n' ' '"); !strings.Contains(names, "app pg") {
+		t.Errorf("контейнеры ученика не пережили повторную настройку: %s", names)
 	}
 
 	// К36: второй компьютер — пароль не принимается, ключ добавляет первый.
@@ -260,7 +310,7 @@ func TestLiveSetup(t *testing.T) {
 	key2, _, _ := sshkeys.EnsureKey(o2.SSHDir, sshkeys.Comment(o2.Hostname))
 	done := make(chan error, 1)
 	go func() {
-		_, err := o2.Setup(ctx, addr, liveUI{t})
+		_, err := o2.Setup(ctx, addr, liveUI{t, nil})
 		done <- err
 	}()
 	time.Sleep(8 * time.Second)

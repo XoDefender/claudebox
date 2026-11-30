@@ -304,8 +304,11 @@ with open(path + ".tmp", "w") as f:
 os.replace(path + ".tmp", path)
 PY
 				done
+				# Запоминаются на сервере: настройку могут оборвать, и ученик
+				# должен услышать о них при следующем запуске.
 				printf '%s' "$kept" | while IFS= read -r line; do
-					[ -n "$line" ] && ev "docker-kept $line"
+					[ -n "$line" ] || continue
+					grep -qxF -- "$line" "$STATE/docker-kept" 2>/dev/null || printf '%s\n' "$line" >>"$STATE/docker-kept"
 				done
 				systemctl start docker
 			else
@@ -314,6 +317,12 @@ PY
 			for id in $running; do docker start "$id" >/dev/null 2>&1 || true; done
 			;;
 	esac
+
+	if [ -s "$STATE/docker-kept" ]; then
+		while IFS= read -r line; do
+			if [ -n "$line" ]; then ev "docker-kept $line"; fi
+		done <"$STATE/docker-kept"
+	fi
 
 	# --- 7. Файрвол: SSH и службы из снимка ------------------------------------
 	ev "step firewall"
