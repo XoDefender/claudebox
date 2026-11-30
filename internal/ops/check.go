@@ -101,7 +101,6 @@ func (o *Ops) Check(ctx context.Context) []CheckItem {
 	if cfg.Addr == "" {
 		return []CheckItem{{Name: "Связь с сервером", Text: "claudebox на этом компьютере ещё не настроен", Fix: "запусти claudebox setup"}}
 	}
-	start := time.Now()
 	srv, err := o.Connect(ctx)
 	if err != nil {
 		it := CheckItem{Name: "Связь с сервером", Text: err.Error()}
@@ -112,13 +111,15 @@ func (o *Ops) Check(ctx context.Context) []CheckItem {
 		return append(items, o.localItems(ctx, nil)...)
 	}
 	defer srv.Close()
-	f, err := ServerFacts(ctx, srv, false)
+	start := time.Now()
+	_, _ = server.Output(ctx, srv, "true")
 	rtt := time.Since(start)
+	f, err := ServerFacts(ctx, srv, false)
 	if err != nil {
 		items = append(items, CheckItem{Name: "Связь с сервером", Text: "сервер отвечает, но проверка на нём не выполнилась: " + err.Error(), Fix: "запусти claudebox setup"})
 		return append(items, o.localItems(ctx, nil)...)
 	}
-	items = append(items, CheckItem{Name: "Связь с сервером", OK: true, Text: fmt.Sprintf("%s, вход по ключу, отклик %d мс", hostOf(cfg.Addr), rtt.Milliseconds()/2)})
+	items = append(items, CheckItem{Name: "Связь с сервером", OK: true, Text: fmt.Sprintf("%s, вход по ключу, отклик %d мс", hostOf(cfg.Addr), rtt.Milliseconds())})
 	items = append(items, Verdicts(f)...)
 	return append(items, o.localItems(ctx, f)...)
 }

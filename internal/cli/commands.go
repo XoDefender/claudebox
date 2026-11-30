@@ -326,34 +326,42 @@ func (a *app) cmdBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
+	stop := func() {
 		t.Note("Останавливаю браузер на сервере…")
 		if err := b.Close(); err != nil {
 			t.Warn("Браузер на сервере не остановился: " + err.Error())
 		} else {
 			t.OK("Браузер на сервере остановлен — память свободна.")
 		}
-	}()
+	}
 	if err := a.ops.Desktop.OpenURL(b.URL); err != nil {
 		t.Warn("Не удалось открыть вкладку — открой в браузере компьютера: " + b.URL)
 	}
 	t.OK("Браузер сервера открыт во вкладке " + b.URL + ". Сайты видят адрес и страну сервера, входы на сайты сохраняются.")
-	if t.tty {
-		lineCh := make(chan struct{})
-		go func() {
-			t.WaitEnter("  Браузер открыт; Enter — закрыть ")
-			close(lineCh)
-		}()
-		select {
-		case <-lineCh:
-		case <-sctx.Done():
-			t.Println()
-		}
+	if !t.tty {
+		t.Note("Браузер открыт; Ctrl+C — закрыть.")
+		<-sctx.Done()
+		stop()
 		return nil
 	}
-	t.Note("Браузер открыт; Ctrl+C — закрыть.")
-	<-sctx.Done()
-	return nil
+	lineCh := make(chan struct{})
+	go func() {
+		t.WaitEnter("  Браузер открыт; Enter — закрыть ")
+		close(lineCh)
+	}()
+	select {
+	case <-lineCh:
+		stop()
+		return nil
+	case <-sctx.Done():
+		// Ctrl+C: браузер останавливается, программа завершается (ожидание
+		// Enter уже не отменить).
+		t.Println()
+		stop()
+		t.Restore()
+		os.Exit(130)
+		return nil
+	}
 }
 
 func (a *app) cmdLogin(ctx context.Context, args []string) error {

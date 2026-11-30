@@ -63,8 +63,18 @@ claudebox_setup() {
 	# --- 2. Снимок служб, открытых наружу, — до изменений файрвола ----------
 	mkdir -p "$STATE"
 	chmod 755 "$STATE"
+	# Порты SSH: по которому зашёл claudebox и на которых слушает sshd (на
+	# Ubuntu 24.04 его порт держит systemd — по имени процесса SSH не узнать).
+	local ssh_ports
+	mkdir -p /run/sshd
+	ssh_ports="$(
+		{
+			echo "$SSH_PORT"
+			/usr/sbin/sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'
+		} | sort -un | tr '\n' ' '
+	)"
 	if [ ! -f "$STATE/listening.snapshot" ]; then
-		ss -H -tulnp 2>/dev/null | awk -v sshport="$SSH_PORT" '
+		ss -H -tulnp 2>/dev/null | awk -v sshports=" $ssh_ports " '
 			{
 				proto = $1; local_ = $5; proc = $7
 				n = split(local_, a, ":"); port = a[n]
@@ -72,7 +82,8 @@ claudebox_setup() {
 				sub(/%.*/, "", addr); gsub(/[][]/, "", addr)
 				if (addr ~ /^127\./ || addr == "::1" || addr ~ /^::ffff:127\./ || addr ~ /^fe80/) next
 				if (proto == "udp" && (port == 68 || port == 546)) next
-				if (proto == "tcp" && port == sshport) next
+				if (proto == "tcp" && index(sshports, " " port " ")) next
+				if (proc ~ /"sshd"/) next
 				name = "-"
 				if (match(proc, /\(\("[^"]+"/)) name = substr(proc, RSTART + 3, RLENGTH - 4)
 				key = proto "/" port
@@ -280,7 +291,10 @@ PY
 	ev "step firewall"
 	local was_active=0
 	ufw status 2>/dev/null | grep -q '^Status: active' && was_active=1
-	ufw allow "$SSH_PORT/tcp" comment 'claudebox ssh' >/dev/null
+	local p_
+	for p_ in $ssh_ports; do
+		ufw allow "$p_/tcp" comment 'claudebox ssh' >/dev/null
+	done
 	local proto port name
 	while read -r proto port name; do
 		[ -n "${port:-}" ] || continue

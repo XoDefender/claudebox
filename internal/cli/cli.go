@@ -152,7 +152,8 @@ func (a *app) menu(ctx context.Context) error {
 		for i, c := range commands {
 			titles[i] = c.title
 		}
-		header := []string{"", t.c(cBold, "claudebox") + "  " + a.headerLine(h), ""}
+		t.Printf("\x1b[H\x1b[2J")
+		header := []string{t.c(cBold, "claudebox") + "  " + a.headerLine(h), ""}
 		idx, ok, err := t.Choose(header, titles, last, "↑↓ — выбрать, Enter — выполнить, q — выйти")
 		if err != nil || !ok {
 			return err

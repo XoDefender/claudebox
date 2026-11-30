@@ -20,8 +20,13 @@ Paste code here if prompted >`
 	if FindLoginURL("Loading…") != "" {
 		t.Fatal("ссылка в выводе без ссылки")
 	}
-	if FindLoginURL("https://claude.ai/oauth/authorize?code=true&client_id=x") != "" {
-		t.Fatal("обрезанная ссылка без state принята")
+	// Так печатает claude auth login в Claude Code 2.1 (проверено в tmux без браузера).
+	short := "Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?z-mI3A4n1Y457P281T21RIcl2izBzEFwlITbo1B1-s62U\nPaste code here if prompted >"
+	if got := FindLoginURL(short); got != "https://claude.ai/oauth/authorize?z-mI3A4n1Y457P281T21RIcl2izBzEFwlITbo1B1-s62U" {
+		t.Fatalf("короткая ссылка: %q", got)
+	}
+	if FindLoginURL("https://claude.ai/oauth/authorize?z") != "" {
+		t.Fatal("обрывок ссылки принят")
 	}
 }
 

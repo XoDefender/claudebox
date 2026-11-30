@@ -1,0 +1,7 @@
+# Скрипты bash вшиваются в программу и выполняются на сервере: только LF, даже
+# в клоне на Windows с core.autocrlf.
+internal/scripts/* text eol=lf
+*.sh text eol=lf
+tools/* text eol=lf
+# Установщик для Windows — ASCII с CRLF, генерируется tools/gen-install-ps1.
+setup/install.ps1 -text

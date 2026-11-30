@@ -81,14 +81,19 @@ var (
 	paneOptions  = regexp.MustCompile(`(?i)(select login method|claude account with subscription|claude\.ai account|choose.*(account|login))`)
 )
 
-// FindLoginURL — ссылка входа в выводе claude auth login.
+// FindLoginURL — ссылка входа в выводе claude auth login (последняя:
+// при повторе окна вход начинается заново). Ссылка бывает короткой
+// (…/oauth/authorize?<токен>) и полной (с client_id, state…).
 func FindLoginURL(pane string) string {
-	for _, m := range authorizeURL.FindAllString(pane, -1) {
-		if strings.Contains(m, "state=") {
-			return strings.TrimRight(m, ".,);")
-		}
+	ms := authorizeURL.FindAllString(pane, -1)
+	if len(ms) == 0 {
+		return ""
 	}
-	return ""
+	u := strings.TrimRight(ms[len(ms)-1], ".,);")
+	if q := u[strings.Index(u, "?")+1:]; len(q) < 16 {
+		return "" // обрывок
+	}
+	return u
 }
 
 // Callback — куда браузер пришёл после входа.
@@ -110,7 +115,7 @@ func FindCallback(tabsJSON []byte) (Callback, bool) {
 	}
 	for _, t := range tabs {
 		u, err := url.Parse(t.URL)
-		if err != nil || !strings.HasSuffix(u.Path, "/callback") {
+		if err != nil || !(strings.Contains(u.Path, "callback") || strings.Contains(u.Path, "oauth")) || strings.Contains(u.Path, "authorize") {
 			continue
 		}
 		q := u.Query()
