@@ -46,3 +46,42 @@ func TestFilterEmptyHooksRemoved(t *testing.T) {
 		t.Fatalf("%v", dropped)
 	}
 }
+
+// К20: данные входа, посредники и серверы MCP не переносятся и называются.
+func TestFilterCredentialsAndProxies(t *testing.T) {
+	s := map[string]any{
+		"env": map[string]any{
+			"ANTHROPIC_API_KEY":       "sk-ant-x",
+			"ANTHROPIC_AUTH_TOKEN":    "t",
+			"CLAUDE_CODE_OAUTH_TOKEN": "o",
+			"ANTHROPIC_BASE_URL":      "https://proxy.example.ru",
+			"CLAUDE_CODE_USE_BEDROCK": "1",
+			"https_proxy":             "http://127.0.0.1:8080",
+			"MAX_THINKING_TOKENS":     "8000",
+		},
+		"apiKeyHelper":        "/bin/echo key",
+		"awsAuthRefresh":      "aws sso login",
+		"awsCredentialExport": "x",
+		"mcpServers":          map[string]any{"db": map[string]any{"command": "npx"}},
+		"model":               "opus",
+	}
+	out, dropped := Filter(s)
+	env, _ := out["env"].(map[string]any)
+	if len(env) != 1 || env["MAX_THINKING_TOKENS"] != "8000" {
+		t.Fatalf("env: %v", env)
+	}
+	for _, k := range []string{"apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "mcpServers"} {
+		if _, ok := out[k]; ok {
+			t.Errorf("%s перенесён", k)
+		}
+	}
+	if out["model"] != "opus" {
+		t.Errorf("обычная настройка потеряна: %v", out)
+	}
+	all := strings.Join(dropped, "\n")
+	for _, want := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL — посредник", "CLAUDE_CODE_USE_BEDROCK", "https_proxy", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "mcpServers"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("в списке непереносимого нет %q:\n%s", want, all)
+		}
+	}
+}

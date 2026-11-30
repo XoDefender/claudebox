@@ -132,6 +132,35 @@ func walk(p *Plan, abs, rel string, seen map[string]bool) error {
 
 var proxyKeys = map[string]bool{"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "ALL_PROXY": true}
 
+// envNever — переменные, которые на сервер не переносятся: данные входа и
+// сторонний доступ к Claude (посредник, облако). На сервере Claude Code
+// входит в аккаунт Claude сам.
+var envNever = map[string]string{
+	"ANTHROPIC_API_KEY":          "данные входа",
+	"ANTHROPIC_AUTH_TOKEN":       "данные входа",
+	"CLAUDE_CODE_OAUTH_TOKEN":    "данные входа",
+	"ANTHROPIC_CUSTOM_HEADERS":   "данные входа",
+	"AWS_BEARER_TOKEN_BEDROCK":   "данные входа",
+	"AWS_ACCESS_KEY_ID":          "данные входа",
+	"AWS_SECRET_ACCESS_KEY":      "данные входа",
+	"AWS_SESSION_TOKEN":          "данные входа",
+	"AWS_PROFILE":                "данные входа",
+	"ANTHROPIC_BASE_URL":         "посредник API",
+	"ANTHROPIC_BEDROCK_BASE_URL": "посредник API",
+	"ANTHROPIC_VERTEX_BASE_URL":  "посредник API",
+	"CLAUDE_CODE_USE_BEDROCK":    "доступ к Claude через облако",
+	"CLAUDE_CODE_USE_VERTEX":     "доступ к Claude через облако",
+	"CLAUDE_CODE_USE_FOUNDRY":    "доступ к Claude через облако",
+}
+
+// settingsNever — ключи settings.json, которые на сервер не переносятся.
+var settingsNever = map[string]string{
+	"apiKeyHelper":        "помощник ключа API (apiKeyHelper) — данные входа",
+	"awsAuthRefresh":      "помощник входа в облако (awsAuthRefresh) — данные входа",
+	"awsCredentialExport": "помощник входа в облако (awsCredentialExport) — данные входа",
+	"mcpServers":          "серверы MCP (mcpServers)",
+}
+
 // localPath — строка ссылается на файл компьютера.
 var localPath = regexp.MustCompile(`(?i)(^|[\s"'=(:,@])(~[/\\]|~$|\$\{?HOME\}?|%USERPROFILE%|%APPDATA%|%LOCALAPPDATA%|%HOMEPATH%|[a-z]:[\\/]|\\\\[^\\\s]+\\|/Users/|/Volumes/|/Applications/|/Library/|/System/|/private/|/opt/homebrew/)`)
 
@@ -146,6 +175,10 @@ func Filter(s map[string]any) (map[string]any, []string) {
 	keys := sortedKeys(s)
 	for _, k := range keys {
 		v := s[k]
+		if why, ok := settingsNever[k]; ok {
+			dropped = append(dropped, why)
+			continue
+		}
 		switch k {
 		case "env":
 			env, ok := v.(map[string]any)
@@ -158,6 +191,10 @@ func Filter(s map[string]any) (map[string]any, []string) {
 				ev := env[ek]
 				if proxyKeys[strings.ToUpper(ek)] {
 					dropped = append(dropped, "настройка прокси "+ek)
+					continue
+				}
+				if why, ok := envNever[strings.ToUpper(ek)]; ok {
+					dropped = append(dropped, fmt.Sprintf("переменная %s — %s", ek, why))
 					continue
 				}
 				if str, ok := ev.(string); ok && LooksLocal(str) {
