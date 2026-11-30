@@ -40,7 +40,6 @@ printf 'mem=%s\n' "$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} /^SwapTota
 printf 'disk=%s\n' "$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $2, $4}')"
 printf 'cpus=%s\n' "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"
 printf 'vscode_ext=%s\n' "$(ls -1 "$HOME/.vscode-server/extensions" 2>/dev/null | grep -i '^anthropic\.claude-code' | head -1)"
-printf 'helpers=%s\n' "$(cat "$HOME/.claudebox/helpers.sum" 2>/dev/null)"
 # kept_lost — службы, открытые наружу до установки (снимок claudebox), которые
 # теперь слушают только на петле сервера: например, контейнер VPN пересоздали
 # без явного адреса 0.0.0.0.

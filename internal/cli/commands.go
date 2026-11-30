@@ -116,7 +116,9 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 	}
 	t.Println()
 	t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + ops.HostOf(res.Addr) + " — рабочее место с Claude Code.")
-	if !res.LoggedIn {
+	if res.LoggedIn {
+		t.OK("Claude Code на сервере вошёл" + ops.AccountSuffix(res.Account) + "; панель Claude Code в VS Code пользуется тем же входом.")
+	} else {
 		t.Warn("В Claude ещё не вошли: claudebox → «Войти в Claude» (или claudebox login).")
 	}
 	t.Println("  Меню: " + t.c(cBold, "claudebox") + " — перенести проект, открыть проект, долгая задача, браузер на сервере, проверка.")

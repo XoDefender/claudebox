@@ -112,10 +112,7 @@ func (o *Ops) LongTask(ctx context.Context, srv server.Server, project string) (
 		return "", err
 	}
 	if _, ok := o.Desktop.SSHClient(); !ok {
-		return "", &Problem{
-			What: "На компьютере нет программы ssh (клиента OpenSSH) — терминал долгой задачи не подключится",
-			Do:   "на Windows: Параметры → Система → Дополнительные компоненты → «Клиент OpenSSH»",
-		}
+		return "", errNoSSH
 	}
 	if err := o.Desktop.OpenTerminal("Claude — "+project, SessionCommand(project)); err != nil {
 		return "", problem("Не удалось открыть терминал", "открой терминал сам и выполни: ssh -t "+sshkeys.Alias+" '"+SessionCommand(project)+"'", err)

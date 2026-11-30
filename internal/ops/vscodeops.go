@@ -13,8 +13,7 @@ import (
 
 // VSCodeResult — итог настройки VS Code.
 type VSCodeResult struct {
-	Installed bool // VS Code поставлен сейчас
-	Opened    bool // окно, подключённое к серверу, открыто
+	Opened bool // окно, подключённое к серверу, открыто
 }
 
 // machineSettings — настройки машины VS Code на сервере.
@@ -34,7 +33,6 @@ func (o *Ops) SetupVSCode(ctx context.Context, srv server.Server, ui UI, open bo
 		if err != nil {
 			return nil, problem("Не удалось поставить VS Code", "поставь его с code.visualstudio.com и запусти claudebox setup ещё раз", err)
 		}
-		res.Installed = true
 		ui.Info("VS Code установлен")
 	}
 

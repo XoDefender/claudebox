@@ -129,7 +129,12 @@ func encodedPS(script string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-func psString(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// psString — строка для скрипта PowerShell: данные идут в base64 и
+// раскодируются внутри скрипта. В кавычки их не вставить надёжно: PowerShell
+// считает кавычками и ‘ ’ ‚ ‛, а имена (например, проектов) приходят с сервера.
+func psString(s string) string {
+	return "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + base64.StdEncoding.EncodeToString([]byte(s)) + "'))"
+}
 
 func (windows) PickFolder(prompt string) (string, error) {
 	script := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -166,7 +171,7 @@ func (w windows) OpenTerminal(title, remoteCmd string) error {
 		title = strings.ReplaceAll(title, ";", ",")
 		return exec.Command(wt, "-w", "new", "new-tab", "--title", title, ssh, "-t", sshAlias, remoteCmd).Start()
 	}
-	script := "$Host.UI.RawUI.WindowTitle = " + psString(title) + "\n& " + psString(ssh) + " -t " + sshAlias + " " + psString(remoteCmd)
+	script := "$Host.UI.RawUI.WindowTitle = " + psString(title) + "\n& (" + psString(ssh) + ") -t " + sshAlias + " (" + psString(remoteCmd) + ")"
 	return exec.Command("cmd.exe", "/c", "start", "", "powershell.exe", "-NoExit", "-NoProfile", "-EncodedCommand", encodedPS(script)).Start()
 }
 

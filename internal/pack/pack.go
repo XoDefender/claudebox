@@ -47,15 +47,12 @@ type Options struct {
 	// Keep — относительные пути папок, которые не пропускать, даже если имя
 	// из SkipDirs (например, node_modules под git).
 	Keep map[string]bool
-	// SkipDirs/SkipFiles — свои списки; nil — списки по умолчанию.
-	SkipDirs  []string
-	SkipFiles []string
 }
 
 // Scan обходит папку и составляет план. Ссылки не разворачиваются.
 func Scan(root string, o Options) (*Plan, error) {
-	skipD := toSet(o.SkipDirs, SkipDirs)
-	skipF := toSet(o.SkipFiles, SkipFiles)
+	skipD := toSet(SkipDirs)
+	skipF := toSet(SkipFiles)
 	p := &Plan{Root: root}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -116,10 +113,7 @@ func Scan(root string, o Options) (*Plan, error) {
 	return p, nil
 }
 
-func toSet(list, def []string) map[string]bool {
-	if list == nil {
-		list = def
-	}
+func toSet(list []string) map[string]bool {
 	m := map[string]bool{}
 	for _, s := range list {
 		m[s] = true

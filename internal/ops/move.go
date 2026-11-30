@@ -33,7 +33,6 @@ type MovePlan struct {
 	// GitBefore — git status --porcelain на компьютере до переноса (nil —
 	// проект не под git или git на компьютере нет).
 	GitBefore []string
-	GitLocal  bool
 	// CRLFCheckout — git на компьютере выписывает файлы с CRLF
 	// (core.autocrlf=true или core.eol=crlf): CRLF в таких файлах — от
 	// checkout, а не правка ученика.
@@ -42,13 +41,11 @@ type MovePlan struct {
 
 // MoveResult — итог переноса.
 type MoveResult struct {
-	Name string
 	Path string // путь на сервере
 	// GitAfter — git status на сервере после переноса; Mismatch — строки,
 	// которыми он отличается от компьютерного.
 	GitAfter []string
 	Mismatch []string
-	Skipped  []string
 }
 
 // sourceIsWindows — проект переносится с Windows: битов запуска у файлов нет,
@@ -60,6 +57,18 @@ var ErrNameTaken = errors.New("проект с таким именем уже е
 
 // NotEnoughSpaceError — на сервере не хватает места.
 type NotEnoughSpaceError struct{ Need, Free int64 }
+
+// As отдаёт ошибку как Problem: что случилось и что делать.
+func (e *NotEnoughSpaceError) As(target any) bool {
+	p, ok := target.(**Problem)
+	if ok {
+		*p = &Problem{
+			What: fmt.Sprintf("Не хватает места на сервере: нужно %s, свободно %s", FormatBytes(e.Need), FormatBytes(e.Free)),
+			Do:   "удали ненужные проекты и образы Docker на сервере (docker system prune) или увеличь диск в панели провайдера",
+		}
+	}
+	return ok
+}
 
 func (e *NotEnoughSpaceError) Error() string {
 	return fmt.Sprintf("на сервере не хватает места: нужно %s, свободно %s", FormatBytes(e.Need), FormatBytes(e.Free))
@@ -88,7 +97,6 @@ func (o *Ops) PrepareMove(ctx context.Context, srv server.Server, folder string)
 
 	keep := map[string]bool{}
 	if git, ok := o.gitLocal(); ok && isGitRoot(abs) {
-		plan.GitLocal = true
 		if before, err := gitStatus(ctx, git, abs); err == nil {
 			plan.GitBefore = before
 		}
@@ -108,7 +116,7 @@ func (o *Ops) PrepareMove(ctx context.Context, srv server.Server, folder string)
 
 	free, err := freeSpace(ctx, srv)
 	if err != nil {
-		return nil, err
+		return nil, problem("Не удалось узнать, сколько места на сервере", "повтори перенос; если повторится — запусти claudebox check", err)
 	}
 	plan.Free = free
 	names, err := o.Projects(ctx, srv)
@@ -193,7 +201,7 @@ func (o *Ops) Move(ctx context.Context, srv server.Server, plan *MovePlan, name 
 		return nil, &Problem{What: "Связь оборвалась во время переноса — на сервере ничего не осталось", Do: "запусти перенос ещё раз, он начнётся заново", Detail: strings.TrimSpace(detail)}
 	}
 	home, _ := remoteHome(ctx, srv)
-	res := &MoveResult{Name: name, Path: home + "/projects/" + name, Skipped: plan.Pack.Skipped}
+	res := &MoveResult{Path: home + "/projects/" + name}
 	if after, ok := between(text, "@@status-begin\n", "@@status-end"); ok {
 		res.GitAfter = splitLines(after)
 		if plan.GitBefore != nil {

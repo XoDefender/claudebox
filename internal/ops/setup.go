@@ -37,12 +37,10 @@ const (
 
 // SetupResult — итог установки.
 type SetupResult struct {
-	Addr         string
-	Account      string // аккаунт Claude, если вход есть
-	LoggedIn     bool
-	VSCodeOpened bool
-	SecondPC     bool
-	LogPath      string
+	Addr     string
+	Account  string // аккаунт Claude, если вход есть
+	LoggedIn bool
+	LogPath  string
 }
 
 // NormalizeAddr приводит ввод ученика к виду хост:порт.
@@ -143,7 +141,6 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	if primary {
 		cfg.Primary = true
 	}
-	res.SecondPC = !cfg.Primary
 	if err := o.Store.Save(cfg); err != nil {
 		return nil, err
 	}
@@ -179,7 +176,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	o.checkSystemSSH(ctx, ui)
 
 	if err := ensureHelpers(ctx, conn); err != nil {
-		return nil, problem("Не удалось положить на сервер вспомогательные команды claudebox", "запусти claudebox setup ещё раз", err)
+		return nil, err
 	}
 	if err := seedClaudeJSON(ctx, conn); err != nil {
 		ui.Warn("Не удалось отметить первый запуск Claude: " + err.Error())
@@ -245,16 +242,13 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 
 	// --- 6. VS Code -----------------------------------------------------------
 	ui.Step(6, total, SetupSteps[5])
-	vr, err := o.SetupVSCode(ctx, conn, ui, true)
-	if err != nil {
+	if _, err := o.SetupVSCode(ctx, conn, ui, true); err != nil {
 		var p *Problem
 		if errors.As(err, &p) {
 			ui.Warn(p.Error())
 		} else {
 			ui.Warn("VS Code: " + err.Error())
 		}
-	} else {
-		res.VSCodeOpened = vr.Opened
 	}
 
 	cfg.SetupDone = true
@@ -361,24 +355,34 @@ func CheckOS(i OSInfo) error {
 		if name == "" {
 			name = strings.TrimSpace(i.ID + " " + i.Version)
 		}
-		if name == "" {
-			name = "неизвестная система"
-		}
-		return &Problem{
-			What:   "На сервере не Ubuntu/Debian (" + name + ") — переустанови его на Ubuntu 24.04 в панели провайдера",
-			Do:     "поддерживаются Ubuntu 22.04/24.04 и Debian 12/13; на сервере ничего не изменено",
-			Detail: fmt.Sprintf("ID=%s VERSION_ID=%s PRETTY_NAME=%s", i.ID, i.Version, i.Pretty),
-		}
+		return osProblem(name, fmt.Sprintf("ID=%s VERSION_ID=%s PRETTY_NAME=%s", i.ID, i.Version, i.Pretty))
 	}
 	switch i.Arch {
 	case "x86_64", "aarch64", "arm64":
 	default:
-		return &Problem{
-			What: "Процессор сервера (" + i.Arch + ") не поддерживается — нужен x86_64 или arm64",
-			Do:   "выбери у провайдера обычный сервер x86_64; на сервере ничего не изменено",
-		}
+		return archProblem(i.Arch)
 	}
 	return nil
+}
+
+// osProblem — система сервера не поддерживается; на сервере ничего не изменено.
+func osProblem(name, detail string) *Problem {
+	if name == "" {
+		name = "неизвестная система"
+	}
+	return &Problem{
+		What:   "На сервере не Ubuntu/Debian (" + name + ") — переустанови его на Ubuntu 24.04 в панели провайдера",
+		Do:     "поддерживаются Ubuntu 22.04/24.04 и Debian 12/13; на сервере ничего не изменено",
+		Detail: detail,
+	}
+}
+
+// archProblem — процессор сервера не поддерживается.
+func archProblem(arch string) *Problem {
+	return &Problem{
+		What: "Процессор сервера (" + arch + ") не поддерживается — нужен x86_64 или arm64",
+		Do:   "выбери у провайдера обычный сервер x86_64; на сервере ничего не изменено",
+	}
 }
 
 // preflight проверяет систему сервера до любых изменений на нём.
@@ -462,10 +466,10 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 	// Скрипт проверяет систему ещё раз сам (preflight мог не увидеть её
 	// целиком): тот же отказ, те же слова.
 	if unsupported != "" {
-		return "", CheckOS(OSInfo{Pretty: unsupported, Arch: "x86_64"})
+		return "", osProblem(unsupported, unsupported)
 	}
 	if unsupportedArch != "" {
-		return "", CheckOS(OSInfo{ID: "ubuntu", Version: "24.04", Arch: unsupportedArch})
+		return "", archProblem(unsupportedArch)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -656,6 +660,12 @@ func (o *Ops) checkSystemSSH(ctx context.Context, ui UI) {
 	ui.Info("ssh claudebox входит на сервер без пароля")
 }
 
+// errNoSSH — на компьютере нет системного OpenSSH.
+var errNoSSH = &Problem{
+	What: "На компьютере нет программы ssh (клиента OpenSSH) — без неё VS Code и долгая задача не подключатся",
+	Do:   "на Windows: Параметры → Система → Дополнительные компоненты → Добавить компонент → «Клиент OpenSSH», затем снова claudebox setup",
+}
+
 // SystemSSHWorks — системный OpenSSH входит на сервер как «ssh claudebox».
 func (o *Ops) SystemSSHWorks(ctx context.Context) error {
 	if o.Desktop == nil {
@@ -663,10 +673,7 @@ func (o *Ops) SystemSSHWorks(ctx context.Context) error {
 	}
 	ssh, ok := o.Desktop.SSHClient()
 	if !ok {
-		return &Problem{
-			What: "На компьютере нет программы ssh (клиента OpenSSH) — без неё VS Code и долгая задача не подключатся",
-			Do:   "на Windows: Параметры → Система → Дополнительные компоненты → Добавить компонент → «Клиент OpenSSH», затем снова claudebox setup",
-		}
+		return errNoSSH
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

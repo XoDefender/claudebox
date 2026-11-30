@@ -5,7 +5,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"claudebox/internal/ops"
@@ -128,12 +127,6 @@ func (a *app) printErr(err error) {
 				t.Println(t.c(cDim, "    "+l))
 			}
 		}
-		return
-	}
-	var ns *ops.NotEnoughSpaceError
-	if errors.As(err, &ns) {
-		t.Fail(fmt.Sprintf("Не хватает места на сервере: нужно %s, свободно %s", ops.FormatBytes(ns.Need), ops.FormatBytes(ns.Free)))
-		t.Println("  Что делать: удали ненужные проекты и образы Docker на сервере (docker system prune) или увеличь диск в панели провайдера")
 		return
 	}
 	t.Fail(err.Error())

@@ -231,10 +231,17 @@ func ensureHelpers(ctx context.Context, srv server.Server) error {
 			return err
 		}
 		if _, err := server.OutputIn(ctx, srv, `mkdir -p "$HOME/.claudebox/bin" && tar -x -f - -C "$HOME/.claudebox"`, &buf); err != nil {
-			return fmt.Errorf("вспомогательные команды на сервере: %w", err)
+			return helpersProblem(err)
 		}
 	}
-	return ensureTmuxConf(ctx, srv)
+	if err := ensureTmuxConf(ctx, srv); err != nil {
+		return helpersProblem(err)
+	}
+	return nil
+}
+
+func helpersProblem(err error) *Problem {
+	return problem("Не удалось положить на сервер вспомогательные команды claudebox", "запусти claudebox setup ещё раз", err)
 }
 
 const tmuxBlock = `# >>> claudebox >>>
