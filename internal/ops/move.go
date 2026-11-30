@@ -269,8 +269,12 @@ func isGitRoot(dir string) bool {
 	return err == nil && info.IsDir()
 }
 
+// gitCmd — git в папке проекта на компьютере. Только чтение: без
+// необязательных блокировок git status не переписывает индекс (К25 — папка
+// на компьютере после переезда не изменена).
 func gitCmd(ctx context.Context, git, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, git, append([]string{"-C", dir, "-c", "core.quotepath=false"}, args...)...)
+	cmd := exec.CommandContext(ctx, git, append([]string{"--no-optional-locks", "-C", dir, "-c", "core.quotepath=false"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	hideWindow(cmd)
 	return cmd
 }

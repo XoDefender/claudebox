@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // treeHash — отпечаток папки: пути, режимы и содержимое.
@@ -339,6 +341,35 @@ func TestMoveGitStatusMatchesForMacProject(t *testing.T) {
 	}
 	if info, _ := os.Stat(filepath.Join(e.srv.Home, "projects", "macapp", "run.sh")); info.Mode()&0o100 == 0 {
 		t.Error("run.sh потерял бит запуска")
+	}
+}
+
+// К25: перенос не пишет в .git на компьютере — даже когда git status
+// обычно обновил бы индекс (время файла изменилось, содержимое нет).
+func TestMoveDoesNotWriteLocalGitIndex(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	proj := filepath.Join(e.computer, "idx")
+	write(t, filepath.Join(proj, "a.txt"), "a\n")
+	gitRun(t, proj, nil, "init", "-q")
+	gitRun(t, proj, nil, "add", "-A")
+	gitRun(t, proj, nil, "commit", "-q", "-m", "init")
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(filepath.Join(proj, "a.txt"), later, later)
+	idx := filepath.Join(proj, ".git", "index")
+	before, _ := os.ReadFile(idx)
+	infoBefore, _ := os.Stat(idx)
+	plan, err := e.ops.PrepareMove(ctx, e.srv, proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ops.Move(ctx, e.srv, plan, plan.Name, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(idx)
+	infoAfter, _ := os.Stat(idx)
+	if !bytes.Equal(before, after) || !infoBefore.ModTime().Equal(infoAfter.ModTime()) {
+		t.Fatal("индекс git на компьютере изменился")
 	}
 }
 
