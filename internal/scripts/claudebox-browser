@@ -1,0 +1,83 @@
+#!/bin/bash
+# claudebox-browser — браузер на сервере: Chromium в Docker, показ во вкладке
+# компьютера через туннель claudebox. Порт — только на петле сервера, профиль —
+# в ~/.claudebox/browser (входы на сайты сохраняются). Отладочный интерфейс
+# браузера слушает только внутри контейнера.
+#
+#   claudebox-browser ensure ЧАСОВОЙ_ПОЯС   создать контейнер (остаётся остановленным)
+#   claudebox-browser start                 запустить и дождаться готовности
+#   claudebox-browser stop                  остановить
+#   claudebox-browser running               код 0, если работает
+#   claudebox-browser open URL_В_КОДИРОВКЕ  открыть вкладку
+#   claudebox-browser tabs                  адреса вкладок (JSON отладочного интерфейса)
+set -euo pipefail
+
+NAME=claudebox-browser
+IMAGE="${CLAUDEBOX_BROWSER_IMAGE:-lscr.io/linuxserver/chromium:latest}"
+PORT="${CLAUDEBOX_BROWSER_PORT:-47300}"
+DATA="$HOME/.claudebox/browser"
+CDP=9222
+# Меняется настройка контейнера — меняется метка, и контейнер пересоздаётся
+# (профиль в $DATA остаётся).
+CONF_VERSION=1
+
+cdp() {
+	# Отладочный интерфейс доступен только изнутри контейнера.
+	docker exec "$NAME" sh -c "$1" 2>/dev/null
+}
+
+case "${1:-}" in
+	ensure)
+		tz="${2:-Etc/UTC}"
+		conf="v$CONF_VERSION-$PORT-$tz"
+		mkdir -p "$DATA"
+		if docker container inspect "$NAME" >/dev/null 2>&1; then
+			have="$(docker container inspect -f '{{index .Config.Labels "claudebox.config"}}' "$NAME" 2>/dev/null || true)"
+			if [ "$have" = "$conf" ]; then
+				exit 0
+			fi
+			docker rm -f "$NAME" >/dev/null
+		fi
+		docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q "$IMAGE" >/dev/null
+		docker create --name "$NAME" \
+			--label "claudebox.config=$conf" \
+			--shm-size 1g \
+			--security-opt seccomp=unconfined \
+			-e PUID="$(id -u)" -e PGID="$(id -g)" -e TZ="$tz" -e TITLE=claudebox \
+			-e CHROME_CLI="--remote-debugging-port=$CDP --remote-allow-origins=* --user-data-dir=/config/chromium-profile --no-first-run" \
+			-p "127.0.0.1:$PORT:3000" \
+			-v "$DATA:/config" \
+			"$IMAGE" >/dev/null
+		;;
+	start)
+		docker start "$NAME" >/dev/null
+		for _ in $(seq 1 120); do
+			code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)"
+			if [ "$code" = 200 ] && cdp "curl -fsS http://127.0.0.1:$CDP/json/version" >/dev/null; then
+				echo ready
+				exit 0
+			fi
+			sleep 1
+		done
+		echo "браузер не запустился за 2 минуты" >&2
+		exit 5
+		;;
+	stop)
+		docker stop -t 5 "$NAME" >/dev/null 2>&1 || true
+		;;
+	running)
+		[ "$(docker container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" = true ]
+		;;
+	open)
+		url="${2:?адрес}"
+		case "$url" in *"'"*) echo "в адресе кавычка" >&2; exit 2 ;; esac
+		cdp "curl -fsS -X PUT 'http://127.0.0.1:$CDP/json/new?$url'" >/dev/null
+		;;
+	tabs)
+		cdp "curl -fsS http://127.0.0.1:$CDP/json/list"
+		;;
+	*)
+		echo "claudebox-browser: ensure|start|stop|running|open|tabs" >&2
+		exit 2
+		;;
+esac

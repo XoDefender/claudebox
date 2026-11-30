@@ -1,0 +1,73 @@
+#!/bin/bash
+# claudebox-session — долгая задача: подключиться к сессии tmux проекта или
+# создать её и запустить в ней Claude. Закрыл ноутбук — Claude продолжает.
+#
+#   claudebox-session                 проект по текущей папке (терминал VS Code)
+#   claudebox-session ИМЯ             проект ~/projects/ИМЯ
+#   claudebox-session --b64 ИМЯ_B64   то же, имя в base64 (из меню claudebox)
+#   claudebox-session --name ПАПКА    только напечатать имя сессии
+set -euo pipefail
+export LANG="${LANG:-C.UTF-8}"
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+session_name() {
+	local base="$1" ascii sum
+	ascii="$(printf '%s' "$base" | LC_ALL=C tr -c 'A-Za-z0-9_-' '-' | LC_ALL=C tr -s '-')"
+	ascii="${ascii#-}"
+	ascii="${ascii%-}"
+	if printf '%s' "$base" | LC_ALL=C grep -q '[^ -~]'; then
+		sum="$(printf '%s' "$base" | cksum | awk '{print $1}')"
+		ascii="${ascii:-project}-${sum:0:6}"
+	fi
+	[ -n "$ascii" ] || ascii=project
+	printf '%s\n' "$ascii"
+}
+
+run_claude() {
+	# В сессии: продолжить последний разговор проекта, а если его нет — новый.
+	# Когда Claude закрыт, сессия остаётся с оболочкой.
+	claude --continue || claude || true
+	exec bash -l
+}
+
+proj=""
+case "${1:-}" in
+	--name)
+		session_name "${2:-}"
+		exit 0
+		;;
+	--run)
+		run_claude
+		;;
+	--b64) proj="$(printf '%s' "${2:-}" | base64 -d)" ;;
+	"") ;;
+	*) proj="$1" ;;
+esac
+
+if [ -n "$proj" ]; then
+	dir="$HOME/projects/$proj"
+else
+	dir="$PWD"
+	case "$dir/" in
+		"$HOME/projects/"?*/*)
+			rest="${dir#"$HOME/projects/"}"
+			dir="$HOME/projects/${rest%%/*}"
+			;;
+	esac
+fi
+if [ ! -d "$dir" ]; then
+	echo "Проекта «$proj» на сервере нет — перенеси его: claudebox → «Перенести проект»." >&2
+	exit 3
+fi
+if ! command -v tmux >/dev/null 2>&1; then
+	echo "На сервере нет tmux — запусти на компьютере: claudebox setup" >&2
+	exit 4
+fi
+name="$(session_name "$(basename "$dir")")"
+if ! tmux has-session -t "=$name" 2>/dev/null; then
+	tmux new-session -d -s "$name" -c "$dir" -x 200 -y 50 "$HOME/.claudebox/bin/claudebox-session --run"
+fi
+if [ -n "${TMUX:-}" ]; then
+	exec tmux switch-client -t "=$name"
+fi
+exec tmux attach-session -t "=$name"

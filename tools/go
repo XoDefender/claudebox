@@ -1,0 +1,12 @@
+#!/bin/bash
+# Go для разработки claudebox: тулчейн клона из .toolchain/ (его ставит
+# tools/prepare-go) или, если его нет, go из PATH. Пример: tools/go test ./...
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GO="$REPO/.toolchain/go/bin/go"
+if [ ! -x "$GO" ]; then
+  GO="$(command -v go || true)"
+  [ -n "$GO" ] || { echo "Go не найден — сначала tools/prepare-go" >&2; exit 1; }
+fi
+export GOENV=off GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS="${GOFLAGS:--mod=vendor}"
+export GOPATH="$REPO/.toolchain/gopath" GOCACHE="$REPO/.toolchain/cache"
+exec "$GO" "$@"
