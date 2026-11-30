@@ -274,3 +274,18 @@ func TestConsoleCommandIsShort(t *testing.T) {
 		t.Fatalf("команда для консоли длинная: %d", len(c))
 	}
 }
+
+// К7, история 7: про открытый наружу контейнер ученика сказано, что написать
+// при его пересоздании.
+func TestKeptContainerNote(t *testing.T) {
+	got := KeptContainerNote("/wg-easy|51820:51820/udp,51821:51821/tcp,|/opt/wg/docker-compose.yml")
+	for _, want := range []string{"wg-easy", "0.0.0.0:51820:51820/udp", "0.0.0.0:51821:51821/tcp", "/opt/wg/docker-compose.yml"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("нет %q: %s", want, got)
+		}
+	}
+	got = KeptContainerNote("/vpn|1194:1194/udp,|")
+	if !strings.Contains(got, "docker run -p 0.0.0.0:1194:1194/udp") {
+		t.Errorf("без compose: %s", got)
+	}
+}

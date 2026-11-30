@@ -167,6 +167,17 @@ func Verdicts(f Facts) []CheckItem {
 		items = append(items, CheckItem{Name: "Место на сервере", Text: "не удалось узнать", Fix: "запусти claudebox check ещё раз"})
 	}
 
+	if lost := strings.Fields(f["kept_lost"]); len(lost) > 0 {
+		first := lost[0]
+		port, proto, _ := strings.Cut(first, "/")
+		items = append(items, CheckItem{
+			Name: "Службы, открытые до установки",
+			Text: strings.Join(lost, ", ") + " теперь слушает только на сервере — снаружи недоступно",
+			Fix: fmt.Sprintf("если это контейнер Docker (например, VPN), пересоздай его с адресом 0.0.0.0: в docker compose — ports: \"0.0.0.0:%s:%s/%s\", в docker run — -p 0.0.0.0:%s:%s/%s",
+				port, port, proto, port, port, proto),
+		})
+	}
+
 	tools := CheckItem{Name: "Инструменты на сервере", OK: true, Text: "git, docker, node/npm, tmux, ffmpeg, python3"}
 	if miss := strings.TrimSpace(f["missing_tools"]); miss != "" {
 		tools = CheckItem{Name: "Инструменты на сервере", Text: "нет: " + miss, Fix: "запусти claudebox setup — он доставит недостающее"}

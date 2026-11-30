@@ -339,6 +339,7 @@ func TestVerdicts(t *testing.T) {
 		{"мало места", func(f Facts) { f["disk"] = "100000000 5000000" }, "Место на сервере", true, true, "мало"},
 		{"нет инструментов", func(f Facts) { f["missing_tools"] = "ffmpeg tmux" }, "Инструменты на сервере", false, false, "ffmpeg"},
 		{"docker без sudo", func(f Facts) { f["docker_ok"] = "0" }, "Инструменты на сервере", false, false, "docker"},
+		{"VPN закрылся после пересоздания", func(f Facts) { f["kept_lost"] = "51820/udp" }, "Службы, открытые до установки", false, false, "51820/udp"},
 	}
 	for _, c := range cases {
 		f := base()

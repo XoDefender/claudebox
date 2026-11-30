@@ -274,12 +274,16 @@ PY
 		changed)
 			# Контейнеры, которые уже публиковали порты наружу (например, свой
 			# VPN), остаются открытыми: их адрес публикации закрепляется явно.
-			local running pin root_dir id
+			local running pin root_dir id kept
 			running="$(docker ps -q 2>/dev/null || true)"
 			pin=""
+			kept=""
 			for id in $(docker ps -aq 2>/dev/null || true); do
 				if docker inspect -f '{{json .HostConfig.PortBindings}}' "$id" 2>/dev/null | grep -q '"HostIp":""'; then
 					pin="$pin $id"
+					# имя|порт:порт/протокол,…|файл compose — что сказать ученику.
+					kept="$kept$(docker inspect -f '{{.Name}}|{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{if not .HostIp}}{{.HostPort}}:{{$p}},{{end}}{{end}}{{end}}|{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$id" 2>/dev/null || true)
+"
 				fi
 			done
 			if [ -n "$pin" ]; then
@@ -299,7 +303,9 @@ with open(path + ".tmp", "w") as f:
     json.dump(cfg, f)
 os.replace(path + ".tmp", path)
 PY
-					ev "docker-kept $id"
+				done
+				printf '%s' "$kept" | while IFS= read -r line; do
+					[ -n "$line" ] && ev "docker-kept $line"
 				done
 				systemctl start docker
 			else

@@ -440,7 +440,7 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 					ui.Info("на сервере уже работает " + what + " — оставляю открытым")
 				}
 			case "docker-kept":
-				ui.Info("контейнер " + arg + " уже публиковал порты наружу — оставляю как было")
+				ui.Info(KeptContainerNote(arg))
 			case "warn":
 				if v, ok := strings.CutPrefix(arg, "docker-old "); ok {
 					ui.Warn("На сервере Docker " + v + " — он закрывает от интернета только порты контейнеров в сети по умолчанию, а порты в своих сетях (docker compose) публикует для всех. " +
@@ -481,6 +481,39 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 		home = "/home/dev"
 	}
 	return home, nil
+}
+
+// KeptContainerNote — что сказать о контейнере ученика, который публиковал
+// порты наружу до установки: он остаётся открытым, а при пересоздании адрес
+// 0.0.0.0 надо указать явно (иначе порты уйдут на петлю сервера).
+// arg — «/имя|порт:порт/протокол,…|файл compose» из server-setup.sh.
+func KeptContainerNote(arg string) string {
+	parts := strings.SplitN(arg, "|", 3)
+	for len(parts) < 3 {
+		parts = append(parts, "")
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(parts[0]), "/")
+	var ports []string
+	for _, p := range strings.Split(parts[1], ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			ports = append(ports, "0.0.0.0:"+p)
+		}
+	}
+	file := strings.TrimSpace(parts[2])
+	if file == "<no value>" {
+		file = ""
+	}
+	msg := "контейнер " + name + " уже публиковал порты наружу — оставляю открытым"
+	if len(ports) == 0 {
+		return msg
+	}
+	msg += ". Если пересоздашь его, укажи адрес явно: " + strings.Join(ports, ", ")
+	if file != "" {
+		msg += " (в " + file + " — ports: \"" + ports[0] + "\")"
+	} else {
+		msg += " (docker run -p " + ports[0] + ")"
+	}
+	return msg
 }
 
 // warnFacts — предупреждения о слабом сервере; установка идёт дальше.

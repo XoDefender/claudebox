@@ -41,6 +41,24 @@ printf 'disk=%s\n' "$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $2, $4}')"
 printf 'cpus=%s\n' "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"
 printf 'vscode_ext=%s\n' "$(ls -1 "$HOME/.vscode-server/extensions" 2>/dev/null | grep -i '^anthropic\.claude-code' | head -1)"
 printf 'helpers=%s\n' "$(cat "$HOME/.claudebox/helpers.sum" 2>/dev/null)"
+# kept_lost — службы, открытые наружу до установки (снимок claudebox), которые
+# теперь слушают только на петле сервера: например, контейнер VPN пересоздали
+# без явного адреса 0.0.0.0.
+snap="${CLAUDEBOX_SNAPSHOT:-/etc/claudebox/listening.snapshot}"
+lost=""
+if [ -r "$snap" ] && command -v ss >/dev/null 2>&1; then
+	listen="$(ss -H -tuln 2>/dev/null | awk '{print $1, $5}')"
+	while read -r proto port _; do
+		[ -n "${port:-}" ] || continue
+		addrs="$(printf '%s\n' "$listen" | awk -v p="$proto" -v port="$port" '
+			$1 == p { n = split($2, a, ":"); if (a[n] == port) print substr($2, 1, length($2) - length(port) - 1) }')"
+		[ -n "$addrs" ] || continue # служба не запущена — не наше дело
+		if ! printf '%s\n' "$addrs" | grep -qvE '^(127\.|\[?::1\]?$|\[?::ffff:127\.)'; then
+			lost="$lost $port/$proto"
+		fi
+	done <"$snap"
+fi
+printf 'kept_lost=%s\n' "${lost# }"
 tools=""
 for t in git docker node npm tmux ffmpeg python3; do
 	command -v "$t" >/dev/null 2>&1 || tools="$tools $t"
