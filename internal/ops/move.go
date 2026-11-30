@@ -34,8 +34,8 @@ type MovePlan struct {
 	// проект не под git или git на компьютере нет).
 	GitBefore []string
 	// CRLFCheckout — git на компьютере выписывает файлы с CRLF
-	// (core.autocrlf=true или core.eol=crlf): CRLF в таких файлах — от
-	// checkout, а не правка ученика.
+	// (core.autocrlf=true): CRLF в таких файлах — от checkout, а не правка
+	// ученика.
 	CRLFCheckout bool
 }
 
@@ -296,13 +296,11 @@ func gitCmd(ctx context.Context, git, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// gitCRLFCheckout — git этой папки выписывает текстовые файлы с CRLF.
+// gitCRLFCheckout — для этой папки действует core.autocrlf=true: git
+// выписывает текстовые файлы с CRLF.
 func gitCRLFCheckout(ctx context.Context, git, dir string) bool {
-	get := func(key string) string {
-		out, _ := gitCmd(ctx, git, dir, "config", "--get", key).Output()
-		return strings.ToLower(strings.TrimSpace(string(out)))
-	}
-	return get("core.autocrlf") == "true" || get("core.eol") == "crlf"
+	out, _ := gitCmd(ctx, git, dir, "config", "--bool", "--get", "core.autocrlf").Output()
+	return strings.TrimSpace(string(out)) == "true"
 }
 
 func gitStatus(ctx context.Context, git, dir string) ([]string, error) {

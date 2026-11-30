@@ -346,6 +346,12 @@ func TestMoveGitStatusMatchesForWindowsWithoutAutocrlf(t *testing.T) {
 	if plan.CRLFCheckout {
 		t.Fatal("CRLF при checkout без core.autocrlf")
 	}
+	// core.eol=crlf без core.autocrlf=true замену не включает.
+	gitRun(t, proj, nil, "config", "core.eol", "crlf")
+	if p2, err := e.ops.PrepareMove(ctx, e.srv, proj); err != nil || p2.CRLFCheckout {
+		t.Fatalf("core.eol=crlf включил замену: %v", err)
+	}
+	gitRun(t, proj, nil, "config", "--unset", "core.eol")
 	res, err := e.ops.Move(ctx, e.srv, plan, plan.Name, nil)
 	if err != nil {
 		t.Fatal(err)
