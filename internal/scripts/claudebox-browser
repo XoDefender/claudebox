@@ -2,7 +2,9 @@
 # claudebox-browser — браузер на сервере: Chromium в Docker, показ во вкладке
 # компьютера через туннель claudebox. Порт — только на петле сервера, профиль —
 # в ~/.claudebox/browser (входы на сайты сохраняются). Отладочный интерфейс
-# браузера слушает только внутри контейнера.
+# браузера слушает только внутри контейнера, и подключиться к нему со страниц
+# в самом браузере нельзя (нет --remote-allow-origins): claudebox пользуется
+# только его HTTP-адресами через docker exec.
 #
 #   claudebox-browser ensure [ЧАСОВОЙ_ПОЯС] создать контейнер (остаётся остановленным);
 #                                           работающий не трогается, без пояса —
@@ -23,7 +25,7 @@ DATA="$HOME/.claudebox/browser"
 CDP=9222
 # Меняется настройка контейнера — меняется метка, и контейнер пересоздаётся
 # (профиль в $DATA остаётся).
-CONF_VERSION=1
+CONF_VERSION=2
 
 # Сторож останавливает браузер, к которому IDLE секунд нет ни одного
 # подключения: вкладку закрыли, ноутбук уснул, связь оборвалась. Пока вкладка
@@ -88,7 +90,7 @@ case "${1:-}" in
 			--shm-size 1g \
 			--security-opt seccomp=unconfined \
 			-e PUID="$(id -u)" -e PGID="$(id -g)" -e TZ="$tz" -e TITLE=claudebox \
-			-e CHROME_CLI="--remote-debugging-port=$CDP --remote-allow-origins=* --user-data-dir=/config/chromium-profile --no-first-run" \
+			-e CHROME_CLI="--remote-debugging-port=$CDP --user-data-dir=/config/chromium-profile --no-first-run" \
 			-p "127.0.0.1:$PORT:3000" \
 			-v "$DATA:/config" \
 			"$IMAGE" >/dev/null
