@@ -301,6 +301,18 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 	// Повторная настройка: dev или root уже пускают по ключу.
 	for _, user := range []string{"dev", "root"} {
 		srv, err := dial(user, "", true)
+		var hk *server.HostKeyChangedError
+		if errors.As(err, &hk) {
+			// Отпечаток другой: сервер переустановили — или его подменили в
+			// сети. Решает ученик; без его «да» ничего не меняется.
+			if !ui.Confirm("Отпечаток сервера " + HostOf(addr) + " изменился. Так бывает, если сервер переустановили, — или если его подменили в сети. Ты сам переустанавливал этот сервер?") {
+				return nil, false, explainDial(addr, err)
+			}
+			ui.Info("Забываю старый отпечаток сервера — настраиваю его как новый")
+			hostKey = nil
+			*cfg = config.Config{Addr: cfg.Addr, KeyPath: cfg.KeyPath}
+			srv, err = dial(user, "", true)
+		}
 		if err == nil {
 			ui.Info("Вошёл на сервер " + HostOf(addr) + " по ключу claudebox (" + user + ")")
 			return srv, false, nil

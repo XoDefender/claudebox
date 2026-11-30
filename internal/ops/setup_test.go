@@ -206,9 +206,34 @@ func TestConnectForSetupErrors(t *testing.T) {
 	other := hostKey(t)
 	cfg.HostKey = sshkeys.FormatKey(other)
 	d.fn = func(o server.DialOptions, n int) error { return nil }
-	_, _, err = o.connectForSetup(context.Background(), cfg.Addr, key, &cfg, &recUI{})
-	if err == nil || !strings.Contains(err.Error(), "Отпечаток сервера изменился") {
-		t.Fatalf("%v", err)
+	ui := &recUI{confirm: false}
+	_, _, err = o.connectForSetup(context.Background(), cfg.Addr, key, &cfg, ui)
+	if err == nil || !strings.Contains(err.Error(), "Отпечаток сервера изменился") || cfg.HostKey != sshkeys.FormatKey(other) {
+		t.Fatalf("без подтверждения: %v, отпечаток %q", err, cfg.HostKey)
+	}
+	if !strings.Contains(strings.Join(ui.lines, "\n"), "переустанавливал") {
+		t.Fatalf("не спросили о переустановке: %v", ui.lines)
+	}
+}
+
+// Сервер переустановлен по тому же адресу: ученик подтверждает — старый
+// отпечаток забыт, сервер настраивается как новый (по паролю root).
+func TestConnectForSetupReinstalledServer(t *testing.T) {
+	d := &dialScript{key: hostKey(t), fn: func(o server.DialOptions, n int) error {
+		if o.Password == "" {
+			return &server.AuthError{User: o.User, PasswordOffered: true, Err: errors.New("no key")}
+		}
+		return nil
+	}}
+	o, key := setupEnv(t, d)
+	cfg := config.Config{Addr: "203.0.113.10:22", HostKey: sshkeys.FormatKey(hostKey(t)), Primary: true, ClaudeSynced: true, SetupDone: true}
+	ui := &recUI{confirm: true, password: "root-pass"}
+	srv, primary, err := o.connectForSetup(context.Background(), cfg.Addr, key, &cfg, ui)
+	if err != nil || srv == nil || !primary {
+		t.Fatalf("%v %v", err, primary)
+	}
+	if cfg.HostKey != sshkeys.FormatKey(d.key) || cfg.ClaudeSynced || cfg.SetupDone {
+		t.Fatalf("настройка не сброшена под новый сервер: %+v", cfg)
 	}
 }
 

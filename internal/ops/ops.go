@@ -154,8 +154,8 @@ func explainDial(addr string, err error) error {
 	var hk *server.HostKeyChangedError
 	switch {
 	case errors.As(err, &hk):
-		return problem("Отпечаток сервера изменился — если ты не переустанавливал сервер, не продолжай",
-			"если переустанавливал — запусти claudebox setup заново", err)
+		return problem("Отпечаток сервера изменился — если ты не переустанавливал сервер, не продолжай и напиши в чат курса",
+			"если переустанавливал — запусти claudebox setup в окне терминала и ответь «да» на вопрос о переустановке", err)
 	case errors.As(err, &un):
 		return problem("Сервер не отвечает по адресу "+host,
 			"проверь адрес в письме провайдера и что сервер включён в панели провайдера", err)
