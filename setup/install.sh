@@ -36,15 +36,20 @@ claudebox_install() {
 	if [ -n "${CLAUDEBOX_BINARY:-}" ]; then
 		cp "$CLAUDEBOX_BINARY" "$tmp/claudebox"
 	else
+		asset="claudebox-darwin-$arch.gz"
 		say "Скачиваю claudebox для macOS ($arch)…"
-		curl -fsSL --retry 3 "$base/claudebox-darwin-$arch" -o "$tmp/claudebox" ||
-			fail "Не удалось скачать claudebox — проверь интернет и повтори команду."
 		curl -fsSL --retry 3 "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" ||
-			fail "Не удалось скачать контрольные суммы — повтори команду."
-		want="$(awk -v f="claudebox-darwin-$arch" '$2 == f || $2 == "*"f {print $1}' "$tmp/SHA256SUMS")"
-		got="$(shasum -a 256 "$tmp/claudebox" | awk '{print $1}')"
+			fail "Не удалось скачать claudebox — проверь интернет и повтори команду."
+		# Полоса хода: на медленной связи скачивание идёт минуты, и без неё
+		# кажется, что всё зависло.
+		curl -fL --retry 3 --progress-bar "$base/$asset" -o "$tmp/$asset" ||
+			fail "Не удалось скачать claudebox — проверь интернет и повтори команду."
+		want="$(awk -v f="$asset" '$2 == f || $2 == "*"f {print $1}' "$tmp/SHA256SUMS")"
+		got="$(shasum -a 256 "$tmp/$asset" | awk '{print $1}')"
 		[ -n "$want" ] && [ "$want" = "$got" ] ||
 			fail "Скачанная программа не совпала с контрольной суммой — повтори команду."
+		gunzip -c "$tmp/$asset" >"$tmp/claudebox" ||
+			fail "Скачанная программа не распаковалась — повтори команду."
 	fi
 	chmod 755 "$tmp/claudebox"
 	mv -f "$tmp/claudebox" "$dir/claudebox"

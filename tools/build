@@ -16,7 +16,10 @@ for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64; do
 	out="dist/claudebox-$os-$arch"
 	[ "$os" = windows ] && out="$out.exe"
 	GOOS="$os" GOARCH="$arch" tools/go build -trimpath -ldflags "-s -w -X claudebox/internal/cli.Version=$VERSION" -o "$out" ./cmd/claudebox
-	echo "  $out"
+	# Установщики качают сжатую сборку: она в 2–3 раза меньше, а на медленной
+	# связи это минуты.
+	gzip -9 -n -k -f "$out"
+	echo "  $out (+ .gz)"
 done
 tools/gen-install-ps1 >/dev/null
 cp setup/install.sh setup/install.ps1 dist/

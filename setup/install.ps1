@@ -21,7 +21,7 @@
     if ($env:CLAUDEBOX_BASE_URL) { $base = $env:CLAUDEBOX_BASE_URL }
     $arch = 'amd64'
     if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { $arch = 'arm64' }
-    $asset = "claudebox-windows-$arch.exe"
+    $asset = "claudebox-windows-$arch.exe.gz"
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\claudebox'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $exe = Join-Path $dir 'claudebox.exe'
@@ -31,9 +31,11 @@
     if ($env:CLAUDEBOX_BINARY) {
         Copy-Item -Force $env:CLAUDEBOX_BINARY $tmp
     } else {
-        Write-Host ((T '0KHQutCw0YfQuNCy0LDRjiBjbGF1ZGVib3gg0LTQu9GPIFdpbmRvd3M=') + " ($arch)...")
+        Write-Host ((T '0KHQutCw0YfQuNCy0LDRjiBjbGF1ZGVib3gg0LTQu9GPIFdpbmRvd3M=') + " ($arch)... " + (T '0L7QutC+0LvQviAzINCc0JEsINC90LAg0LzQtdC00LvQtdC90L3QvtC8INC40L3RgtC10YDQvdC10YLQtSDigJQg0L/QsNGA0YMg0LzQuNC90YPRgg=='))
+        # No progress bar: in Windows PowerShell 5.1 it slows the download many times over.
         $ProgressPreference = 'SilentlyContinue'
-        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $tmp } catch { Fail (T '0J3QtSDRg9C00LDQu9C+0YHRjCDRgdC60LDRh9Cw0YLRjCBjbGF1ZGVib3gg4oCUINC/0YDQvtCy0LXRgNGMINC40L3RgtC10YDQvdC10YIg0Lgg0L/QvtCy0YLQvtGA0Lgg0LrQvtC80LDQvdC00YMu') }
+        $gz = $tmp + '.gz'
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $gz } catch { Fail (T '0J3QtSDRg9C00LDQu9C+0YHRjCDRgdC60LDRh9Cw0YLRjCBjbGF1ZGVib3gg4oCUINC/0YDQvtCy0LXRgNGMINC40L3RgtC10YDQvdC10YIg0Lgg0L/QvtCy0YLQvtGA0Lgg0LrQvtC80LDQvdC00YMu') }
         try { $sums = Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" } catch { Fail (T '0J3QtSDRg9C00LDQu9C+0YHRjCDRgdC60LDRh9Cw0YLRjCDQutC+0L3RgtGA0L7Qu9GM0L3Ri9C1INGB0YPQvNC80Ysg4oCUINC/0L7QstGC0L7RgNC4INC60L7QvNCw0L3QtNGDLg==') }
         $text = $sums.Content
         if ($text -is [byte[]]) { $text = [Text.Encoding]::ASCII.GetString($text) }
@@ -42,8 +44,17 @@
             $f = $l.Trim() -split '\s+'
             if ($f.Count -ge 2 -and ($f[1] -eq $asset -or $f[1] -eq ('*' + $asset))) { $want = $f[0].ToLower() }
         }
-        $got = (Get-FileHash -Algorithm SHA256 -Path $tmp).Hash.ToLower()
-        if (-not $want -or $want -ne $got) { Remove-Item -Force $tmp; Fail (T '0KHQutCw0YfQsNC90L3QsNGPINC/0YDQvtCz0YDQsNC80LzQsCDQvdC1INGB0L7QstC/0LDQu9CwINGBINC60L7QvdGC0YDQvtC70YzQvdC+0Lkg0YHRg9C80LzQvtC5IOKAlCDQv9C+0LLRgtC+0YDQuCDQutC+0LzQsNC90LTRgy4=') }
+        $got = (Get-FileHash -Algorithm SHA256 -Path $gz).Hash.ToLower()
+        if (-not $want -or $want -ne $got) { Remove-Item -Force $gz; Fail (T '0KHQutCw0YfQsNC90L3QsNGPINC/0YDQvtCz0YDQsNC80LzQsCDQvdC1INGB0L7QstC/0LDQu9CwINGBINC60L7QvdGC0YDQvtC70YzQvdC+0Lkg0YHRg9C80LzQvtC5IOKAlCDQv9C+0LLRgtC+0YDQuCDQutC+0LzQsNC90LTRgy4=') }
+        try {
+            $in = [IO.File]::OpenRead($gz)
+            try {
+                $unz = New-Object IO.Compression.GzipStream($in, [IO.Compression.CompressionMode]::Decompress)
+                $out = [IO.File]::Create($tmp)
+                try { $unz.CopyTo($out) } finally { $out.Dispose(); $unz.Dispose() }
+            } finally { $in.Dispose() }
+        } catch { Fail (T '0KHQutCw0YfQsNC90L3QsNGPINC/0YDQvtCz0YDQsNC80LzQsCDQvdC1INGA0LDRgdC/0LDQutC+0LLQsNC70LDRgdGMIOKAlCDQv9C+0LLRgtC+0YDQuCDQutC+0LzQsNC90LTRgy4=') }
+        Remove-Item -Force $gz
     }
     try { Move-Item -Force $tmp $exe } catch { Fail (T '0J3QtSDRg9C00LDQu9C+0YHRjCDQt9Cw0LzQtdC90LjRgtGMIGNsYXVkZWJveC5leGUg4oCUINC30LDQutGA0L7QuSDQvtC60L3QsCwg0LPQtNC1INC+0L0g0LfQsNC/0YPRidC10L0sINC4INC/0L7QstGC0L7RgNC4INC60L7QvNCw0L3QtNGDLg==') }
 

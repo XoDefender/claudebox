@@ -21,7 +21,7 @@
     if ($env:CLAUDEBOX_BASE_URL) { $base = $env:CLAUDEBOX_BASE_URL }
     $arch = 'amd64'
     if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { $arch = 'arm64' }
-    $asset = "claudebox-windows-$arch.exe"
+    $asset = "claudebox-windows-$arch.exe.gz"
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\claudebox'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $exe = Join-Path $dir 'claudebox.exe'
@@ -31,9 +31,11 @@
     if ($env:CLAUDEBOX_BINARY) {
         Copy-Item -Force $env:CLAUDEBOX_BINARY $tmp
     } else {
-        Write-Host ((T '{{Скачиваю claudebox для Windows}}') + " ($arch)...")
+        Write-Host ((T '{{Скачиваю claudebox для Windows}}') + " ($arch)... " + (T '{{около 3 МБ, на медленном интернете — пару минут}}'))
+        # No progress bar: in Windows PowerShell 5.1 it slows the download many times over.
         $ProgressPreference = 'SilentlyContinue'
-        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $tmp } catch { Fail (T '{{Не удалось скачать claudebox — проверь интернет и повтори команду.}}') }
+        $gz = $tmp + '.gz'
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $gz } catch { Fail (T '{{Не удалось скачать claudebox — проверь интернет и повтори команду.}}') }
         try { $sums = Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" } catch { Fail (T '{{Не удалось скачать контрольные суммы — повтори команду.}}') }
         $text = $sums.Content
         if ($text -is [byte[]]) { $text = [Text.Encoding]::ASCII.GetString($text) }
@@ -42,8 +44,17 @@
             $f = $l.Trim() -split '\s+'
             if ($f.Count -ge 2 -and ($f[1] -eq $asset -or $f[1] -eq ('*' + $asset))) { $want = $f[0].ToLower() }
         }
-        $got = (Get-FileHash -Algorithm SHA256 -Path $tmp).Hash.ToLower()
-        if (-not $want -or $want -ne $got) { Remove-Item -Force $tmp; Fail (T '{{Скачанная программа не совпала с контрольной суммой — повтори команду.}}') }
+        $got = (Get-FileHash -Algorithm SHA256 -Path $gz).Hash.ToLower()
+        if (-not $want -or $want -ne $got) { Remove-Item -Force $gz; Fail (T '{{Скачанная программа не совпала с контрольной суммой — повтори команду.}}') }
+        try {
+            $in = [IO.File]::OpenRead($gz)
+            try {
+                $unz = New-Object IO.Compression.GzipStream($in, [IO.Compression.CompressionMode]::Decompress)
+                $out = [IO.File]::Create($tmp)
+                try { $unz.CopyTo($out) } finally { $out.Dispose(); $unz.Dispose() }
+            } finally { $in.Dispose() }
+        } catch { Fail (T '{{Скачанная программа не распаковалась — повтори команду.}}') }
+        Remove-Item -Force $gz
     }
     try { Move-Item -Force $tmp $exe } catch { Fail (T '{{Не удалось заменить claudebox.exe — закрой окна, где он запущен, и повтори команду.}}') }
 

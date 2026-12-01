@@ -26,9 +26,10 @@ claudebox — программа на компьютере ученика VibeCa
   `CLAUDEBOX_SMOKE_COMPUTER=<папка> tools/go test -tags live -run TestLiveCommands -v ./internal/cli/`.
 - Код для Windows пишется на маке вслепую: проверка — `GOOS=windows
   GOARCH=amd64` (и `arm64`) `tools/go vet ./...`; живьём — на стенде Windows.
-- Релиз: `tools/build [версия]` кладёт в `dist/` четыре сборки, `install.sh`,
-  `install.ps1` и `SHA256SUMS`; на тег `v*` то же делает
-  `.github/workflows/release.yml`. `setup/install.ps1` генерируется
+- Релиз: `tools/build [версия]` кладёт в `dist/` четыре сборки (и их `.gz` —
+  их качают установщики), `install.sh`, `install.ps1` и `SHA256SUMS`; на тег
+  `v*` то же делает `.github/workflows/release.yml` и выкладывает релиз в
+  публичный `XoDefender/claudebox` — оттуда качает команда установки. `setup/install.ps1` генерируется
   `tools/gen-install-ps1` из `setup/install.ps1.tmpl` (русские строки — в
   base64, файл ASCII): правь шаблон.
 
