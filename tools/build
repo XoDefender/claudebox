@@ -23,6 +23,17 @@ for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64; do
 done
 tools/gen-install-ps1 >/dev/null
 cp setup/install.sh setup/install.ps1 dist/
+# Установщик релиза качает сборки своего же релиза: ссылка latest сразу после
+# выхода новой версии ещё какое-то время ведёт на прошлую, и сборка с
+# контрольными суммами могли бы прийти из разных релизов.
+if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	sed -i.orig "s|/releases/latest/download'|/releases/download/v$VERSION'|; s|/releases/latest/download}\"|/releases/download/v$VERSION}\"|" dist/install.sh dist/install.ps1
+	rm -f dist/install.sh.orig dist/install.ps1.orig
+	grep -q "download/v$VERSION" dist/install.sh && grep -q "download/v$VERSION" dist/install.ps1 || {
+		echo "установщики не привязались к v$VERSION" >&2
+		exit 1
+	}
+fi
 if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
 (cd dist && "${sum[@]}" claudebox-* install.sh install.ps1 >SHA256SUMS)
 echo "claudebox $VERSION → dist/"
