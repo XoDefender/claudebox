@@ -143,6 +143,16 @@ func TestParsePublicKey(t *testing.T) {
 	if n, _, err := ParsePublicKey("echo '" + key + "' >> /home/dev/.ssh/authorized_keys"); err != nil || n != key {
 		t.Fatalf("команда консоли: %q %v", n, err)
 	}
+	for _, cmd := range []string{
+		"claudebox add-computer '" + key + "'",
+		"~/.local/bin/claudebox add-computer '" + key + "'",
+		"& 'C:\\Users\\a\\claudebox.exe' add-computer \"" + key + "\"",
+		"claudebox add-computer " + key,
+	} {
+		if n, _, err := ParsePublicKey(cmd); err != nil || n != key {
+			t.Fatalf("команда add-computer %q: %q %v", cmd, n, err)
+		}
+	}
 	if _, _, err := ParsePublicKey("-----BEGIN OPENSSH PRIVATE KEY-----"); err == nil || !strings.Contains(err.Error(), "закрытый") {
 		t.Fatalf("закрытый ключ: %v", err)
 	}

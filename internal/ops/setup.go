@@ -85,6 +85,12 @@ func validHost(h string) bool {
 	return strings.Contains(h, ".")
 }
 
+// AddComputerCommand — команда для уже подключённого компьютера: добавляет
+// на сервер ключ нового. Ученик копирует её и вставляет там в терминал.
+func AddComputerCommand(pub string) string {
+	return "claudebox add-computer '" + pub + "'"
+}
+
 // ConsoleCommand — команда для веб-консоли провайдера: дописывает ключ
 // нового компьютера в authorized_keys пользователя dev. Короткая: веб-консоли
 // не всегда умеют вставлять текст.
@@ -341,8 +347,9 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 	}
 
 	// Сервер пароль не принимает — он уже настроен. Новый компьютер
-	// добавляется ключом через веб-консоль или «Добавить компьютер».
-	ui.ShowNewComputerKey(key.Public, ConsoleCommand(key.Public))
+	// добавляется командой на подключённом компьютере, а если его больше нет, —
+	// через веб-консоль провайдера.
+	ui.ShowNewComputerKey(AddComputerCommand(key.Public), ConsoleCommand(key.Public))
 	// Ожидание прерывается Ctrl+C — с советом, что делать дальше.
 	wctx, cancel := ui.Interruptible(ctx)
 	defer cancel()

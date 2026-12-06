@@ -186,6 +186,12 @@ func TestAddComputer(t *testing.T) {
 	if err != nil || added {
 		t.Fatalf("та же строка в виде команды консоли: added=%v err=%v", added, err)
 	}
+	// Команду для подключённого компьютера вставили целиком в вопрос «Добавить
+	// компьютер» — ключ тот же.
+	added, _, err = e.ops.AddComputer(ctx, e.srv, AddComputerCommand(key))
+	if err != nil || added {
+		t.Fatalf("та же строка в виде команды add-computer: added=%v err=%v", added, err)
+	}
 	got := read(t, ak)
 	if strings.Count(got, "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl") != 1 {
 		t.Fatalf("ключ записан не один раз:\n%s", got)

@@ -41,20 +41,16 @@ func (u setupUI) AskPassword(host string) (string, error) {
 
 func (u setupUI) Confirm(q string) bool { return u.a.t.Confirm(q, false) }
 
-func (u setupUI) ShowNewComputerKey(pub, consoleCmd string) {
+func (u setupUI) ShowNewComputerKey(addCmd, consoleCmd string) {
 	t := u.a.t
 	t.Println()
-	t.Warn("Сервер уже настроен и не принимает пароль — значит, это новый компьютер. Его ключ нужно добавить на сервер одним из двух способов:")
+	t.Warn("Сервер уже настроен и не принимает пароль — значит, это новый компьютер.")
+	t.Println("  Скопируй команду и вставь её в терминал на компьютере, который уже подключён к серверу:")
 	t.Println()
-	t.Println("  1) На уже подключённом компьютере: claudebox → «Добавить компьютер» и вставь строку:")
+	t.Println("     " + t.c(cCyan, addCmd))
 	t.Println()
-	t.Println("     " + t.c(cCyan, pub))
-	t.Println()
-	t.Println("  2) Или в веб-консоли сервера в панели провайдера (там пароль root работает): войди как root и вставь команду:")
-	t.Println()
-	t.Println("     " + t.c(cCyan, consoleCmd))
-	t.Println()
-	t.Println(t.c(cDim, "     Если консоль не вставляет текст: у многих провайдеров есть кнопка «Paste»/«Вставить текст» или меню над окном консоли."))
+	t.Println(t.c(cDim, "  Подключённого компьютера больше нет — войди в веб-консоль сервера в панели провайдера как root (там пароль работает) и вставь:"))
+	t.Println(t.c(cDim, "     "+consoleCmd))
 	t.Println()
 	t.Note("Жду, пока ключ добавят, — дальше всё продолжится само. Ctrl+C — отменить.")
 }

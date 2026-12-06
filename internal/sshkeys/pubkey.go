@@ -21,17 +21,23 @@ var allowedTypes = map[string]bool{
 // ErrNotPublicKey — строка не открытый ключ SSH.
 var ErrNotPublicKey = errors.New("это не открытый ключ SSH")
 
-var consoleCmd = regexp.MustCompile(`^echo\s+'([^']+)'\s*>>`)
+var (
+	consoleCmd     = regexp.MustCompile(`^echo\s+'([^']+)'\s*>>`)
+	addComputerCmd = regexp.MustCompile(`(?:^|\s)add-computer\s+(.+)$`)
+)
 
 // ParsePublicKey проверяет, что строка — ровно один открытый ключ SSH
 // (ed25519, rsa или ecdsa), и возвращает его в виде «тип ключ [комментарий]».
-// Принимается и команда для веб-консоли, которую показывает claudebox
-// (echo '<ключ>' >> …). Закрытые ключи, ключи с параметрами (command=…) и
+// Принимаются и команды, которые показывает claudebox: для веб-консоли
+// (echo '<ключ>' >> …) и для подключённого компьютера (claudebox add-computer
+// '<ключ>'), — их вставляют целиком. Закрытые ключи, ключи с параметрами (command=…) и
 // всё прочее отвергаются.
 func ParsePublicKey(line string) (normalized string, key ssh.PublicKey, err error) {
 	s := strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
 	if m := consoleCmd.FindStringSubmatch(s); m != nil {
 		s = strings.TrimSpace(m[1])
+	} else if m := addComputerCmd.FindStringSubmatch(s); m != nil {
+		s = strings.Trim(strings.TrimSpace(m[1]), `'"`)
 	}
 	if strings.Contains(s, "PRIVATE KEY") {
 		return "", nil, errors.New("это закрытый ключ — его нельзя никому передавать; нужна строка открытого ключа, которая начинается с ssh-ed25519")

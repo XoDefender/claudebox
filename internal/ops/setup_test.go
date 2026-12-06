@@ -181,7 +181,7 @@ func TestConnectForSetupNewComputerWaitsForKey(t *testing.T) {
 	if err != nil || primary {
 		t.Fatalf("err=%v primary=%v", err, primary)
 	}
-	if !strings.Contains(ui.shown, key.Public) || !strings.Contains(ui.shown, "echo '"+key.Public+"' >> /home/dev/.ssh/authorized_keys") {
+	if !strings.Contains(ui.shown, "claudebox add-computer '"+key.Public+"'") || !strings.Contains(ui.shown, "echo '"+key.Public+"' >> /home/dev/.ssh/authorized_keys") {
 		t.Fatalf("показано: %q", ui.shown)
 	}
 	if !strings.Contains(ui.text(), "Ключ этого компьютера добавлен") {
