@@ -354,7 +354,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	if err := openInServerBrowser(ctx, srv, loginURL); err != nil {
 		return nil, err
 	}
-	ui.Note("Во вкладке открылась страница подтверждения входа Claude Code — подтверди его (кнопка «Authorize»). Дальше всё произойдёт само. Если там написано, что нужна подписка Pro или Max, — нажми Ctrl+C: продолжишь после оплаты.")
+	ui.Note("Во вкладке открылась страница подтверждения входа Claude Code — подтверди его (кнопка «Authorize»). Дальше всё произойдёт само. Если там написано, что нужна подписка Pro или Max, — нажми Ctrl+C и ответь «д»: откроется страница оплаты.")
 
 	cb, err := waitCallback(ctx, srv, b, ui)
 	if err != nil {

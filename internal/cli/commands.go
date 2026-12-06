@@ -22,8 +22,18 @@ func (u uiAdapter) Info(msg string) { u.a.t.OK(msg) }
 
 // Confirm — вопрос «да/нет», по умолчанию «нет».
 func (u uiAdapter) Confirm(q string) bool { return u.a.t.Confirm(q, false) }
-func (u uiAdapter) Warn(msg string)       { u.a.t.Warn(msg) }
-func (u uiAdapter) Note(msg string)       { u.a.t.Note(msg) }
+
+// ConfirmPaid — ученик оформил подписку (Enter — да) — ops.PaidUI: и
+// установка, и claudebox start держат страницу оплаты открытой, пока ждут
+// ответа. Без терминала — нет.
+func (u uiAdapter) ConfirmPaid(q string) bool {
+	if !u.a.t.tty {
+		return false
+	}
+	return u.a.t.Confirm(q, true)
+}
+func (u uiAdapter) Warn(msg string) { u.a.t.Warn(msg) }
+func (u uiAdapter) Note(msg string) { u.a.t.Note(msg) }
 func (u uiAdapter) Progress(label string, done, total int64) {
 	u.a.t.Progress(label, done, total, ops.FormatBytes)
 }
@@ -408,17 +418,11 @@ func (a *app) cmdLogin(ctx context.Context, args []string) error {
 }
 
 // startUI — этапы начала работы: вопросы, прерывание Ctrl+C и ожидание
-// оплаты подписки (ops.PaidUI).
+// оплаты подписки (ConfirmPaid — у uiAdapter).
 type startUI struct{ uiAdapter }
 
 func (u startUI) Interruptible(ctx context.Context) (context.Context, context.CancelFunc) {
 	return u.a.sig.Scope(ctx)
-}
-func (u startUI) ConfirmPaid(q string) bool {
-	if !u.a.t.tty {
-		return false
-	}
-	return u.a.t.Confirm(q, true)
 }
 
 func (a *app) cmdStart(ctx context.Context, args []string) error {
@@ -542,7 +546,7 @@ func (a *app) printFirstSteps() {
 // claudebox start).
 var missingText = map[ops.Missing]struct{ header, title, next, cmd string }{
 	ops.MissingAccount:      {"аккаунта Claude нет", "Аккаунт Claude ещё не создан.", "Создай его и оформи подписку Pro или Max в браузере сервера — его откроет команда: ", "start"},
-	ops.MissingSubscription: {"аккаунт есть, подписки нет", "Осталось одно: подписка Claude Pro или Max.", "Оформи её, когда будешь готов, затем: ", "start"},
+	ops.MissingSubscription: {"аккаунт есть, подписки нет", "Осталось одно: подписка Claude Pro или Max.", "Когда будешь готов оплатить, вставь команду — она откроет страницу оплаты в браузере сервера и дождётся оплаты: ", "start"},
 	ops.MissingLogin:        {"аккаунт есть, Claude не вошёл", "Вход Claude Code не завершён.", "Продолжить: ", "start"},
 	ops.MissingCheck:        {"Claude вошёл, но не ответил", "Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше.", "Повторить: ", "start"},
 	ops.MissingRegion:       {"Claude не пускает адрес сервера", "Claude не пускает адрес этого сервера — входом и подпиской это не лечится.", "Смени локацию сервера в панели провайдера или возьми сервер у другого провайдера (страны, где Claude доступен, — anthropic.com/supported-countries), затем: ", "setup"},

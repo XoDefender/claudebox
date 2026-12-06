@@ -31,9 +31,10 @@ type StartUI interface {
 	Confirm(question string) bool
 }
 
-// PaidUI — вызывающий, который ждёт оплаты подписки (claudebox start).
-// Установка его не реализует: без подписки этап кончается сразу, страница
-// оплаты не открывается.
+// PaidUI — вызывающий, который может подождать оплаты подписки: страница
+// оплаты открыта в браузере сервера, пока ученик не скажет «оплатил» или
+// «позже» (claudebox start и установка в терминале). Без него этап без
+// подписки кончается сразу.
 type PaidUI interface {
 	// ConfirmPaid — ученик оформил подписку и хочет проверить её сейчас.
 	ConfirmPaid(question string) bool
@@ -109,8 +110,14 @@ func (o *Ops) walkStages(ctx context.Context, srv server.Server, ui StartUI) (*S
 			return nil, &Problem{What: "Claude Code на сервере не установлен", Do: "запусти " + Cmd("setup")}
 		}
 
-		needSub := false
-		if !st.LoggedIn {
+		// Уже известно, что подписки нет, — сначала страница оплаты: вход
+		// Claude Code без подписки всё равно откажет. Только в первом круге:
+		// после оплаты — вход.
+		cfg, _ := o.Store.Load()
+		needSub := round == 0 && !st.LoggedIn && cfg.ClaudeAccount && Missing(cfg.ClaudeMissing) == MissingSubscription
+		if needSub {
+			ui.Note("В прошлый раз у аккаунта Claude не было подписки — сначала страница её оформления.")
+		} else if !st.LoggedIn {
 			lctx, cancel := ui.Interruptible(ctx)
 			lr, err := o.loginFlow(lctx, srv, ui)
 			interrupted := lctx.Err() != nil // до cancel: после него контекст отменён всегда
@@ -202,7 +209,7 @@ func (o *Ops) offerSubscription(ctx context.Context, srv server.Server, ui Start
 		return false, err
 	}
 	defer closePage()
-	ui.Note("Во вкладке открыта страница подписки Claude в браузере сервера. Оформи Pro или Max — оплата пойдёт из страны сервера (" + courseGuideNote("как оплатить") + ").")
+	ui.Note("Во вкладке открыта страница подписки Claude в браузере сервера: оформи Pro или Max — оплата пойдёт из страны сервера (" + courseGuideNote("как оплатить") + "). Вкладка открыта, пока программа ждёт ответа ниже: оплатил — Enter; оформишь позже — «н», тогда потом: " + Cmd("start"))
 	return payer.ConfirmPaid("Подписка оформлена — проверить?"), nil
 }
 

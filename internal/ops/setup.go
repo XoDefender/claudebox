@@ -212,7 +212,9 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	// Те же этапы, что у claudebox start, но без ожидания оплаты: установка в
 	// подписку не упирается. Подписка уже есть — Claude заработает сразу.
 	ui.Step(5, total, SetupSteps[4])
-	// SetupUI не ждёт оплаты (не PaidUI) — без подписки этап кончится сразу.
+	// Без подписки установка в терминале открывает страницу оплаты и ждёт
+	// ответа «оплатил / позже» (SetupUI в cli — PaidUI); без терминала этап
+	// кончается сразу.
 	sr, err := o.Start(ctx, conn, ui)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

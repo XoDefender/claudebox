@@ -165,6 +165,29 @@ func TestStartInterrupted(t *testing.T) {
 	}
 }
 
+// Уже известно, что подписки нет, — claudebox start сразу открывает страницу
+// оплаты (вход Claude Code без подписки всё равно откажет), а после оплаты
+// входит и проверяет Claude.
+func TestStartKnownNoSubscriptionPageFirst(t *testing.T) {
+	for _, pays := range []bool{false, true} {
+		e := newStartEnv(t, "free")
+		cfg, _ := e.ops.Store.Load()
+		cfg.ClaudeAccount, cfg.ClaudeMissing = true, string(MissingSubscription)
+		e.ops.Store.Save(cfg)
+		ui := startTestUI{recUI: &recUI{}, paidAnswer: pays, paid: func() { e.plan = "max" }}
+		res, err := e.ops.Start(context.Background(), e.srv, ui)
+		if err != nil || len(e.pages) != 1 || e.pages[0] != claudeUpgradePage {
+			t.Fatalf("оплатил=%v: res=%+v err=%v страниц=%v", pays, res, err, e.pages)
+		}
+		switch {
+		case !pays && (e.logins != 0 || res.Missing != MissingSubscription):
+			t.Fatalf("не оплатил: входов=%d res=%+v", e.logins, res)
+		case pays && (e.logins != 1 || !res.Ready):
+			t.Fatalf("оплатил: входов=%d res=%+v\n%s", e.logins, res, ui.text())
+		}
+	}
+}
+
 // К44, К15: в установке без подписки этап заканчивается сразу — без страницы
 // оплаты и без ожидания, с «осталась подписка».
 func TestSetupStageWithoutSubscription(t *testing.T) {
