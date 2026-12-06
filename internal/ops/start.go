@@ -55,6 +55,28 @@ func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartR
 // start — этапы начала работы. offer=false (установка): без подписки этап
 // заканчивается сразу, страница оплаты не открывается и ответа не ждут.
 func (o *Ops) start(ctx context.Context, srv server.Server, ui StartUI, offer bool) (*StartResult, error) {
+	res, err := o.stages(ctx, srv, ui, offer)
+	if res != nil {
+		o.rememberSubscription(res)
+	}
+	return res, err
+}
+
+// rememberSubscription запоминает для строки над меню, кончилось ли дело
+// отсутствием подписки.
+func (o *Ops) rememberSubscription(res *StartResult) {
+	cfg, err := o.Store.Load()
+	if err != nil {
+		return
+	}
+	no := !res.Ready && res.Missing == MissingSubscription
+	if cfg.NoSubscription != no {
+		cfg.NoSubscription = no
+		_ = o.Store.Save(cfg)
+	}
+}
+
+func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI, offer bool) (*StartResult, error) {
 	res := &StartResult{}
 	for round := 0; round < startRounds; round++ {
 		st := o.authState(ctx, srv)

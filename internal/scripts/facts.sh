@@ -28,6 +28,8 @@ v="$(tmo 20 claude --version 2>/dev/null | head -1)"
 printf 'claude_version=%s\n' "$v"
 if [ -s "$HOME/.claude/.credentials.json" ]; then echo 'credentials=1'; else echo 'credentials=0'; fi
 printf 'account_email=%s\n' "$(grep -o '"emailAddress"[[:space:]]*:[[:space:]]*"[^"]*"' "$HOME/.claude.json" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
+# План подписки, с которым Claude Code вошёл (только он, без данных входа).
+printf 'plan=%s\n' "$(grep -o '"subscriptionType"[[:space:]]*:[[:space:]]*"[^"]*"' "$HOME/.claude/.credentials.json" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
 printf 'trace=%s\n' "$(trace)"
 if [ "$mode" = quick ]; then
 	exit 0

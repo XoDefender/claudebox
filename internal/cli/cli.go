@@ -165,7 +165,7 @@ func (a *app) menu(ctx context.Context) error {
 		if err := c.run(a, ctx, nil); err != nil {
 			a.printErr(err)
 		}
-		if c.name == "login" || c.name == "check" {
+		if c.name == "start" || c.name == "login" || c.name == "check" {
 			h = a.ops.Status(ctx)
 		}
 		t.Println()
@@ -189,10 +189,15 @@ func (a *app) headerLine(h ops.Header) string {
 	} else {
 		parts = append(parts, t.c(cYell, "страна не определилась"))
 	}
-	if h.Account != "" {
+	switch h.Missing {
+	case ops.MissingAccount:
+		parts = append(parts, t.c(cYell, "аккаунта Claude нет"))
+	case ops.MissingSubscription:
+		parts = append(parts, t.c(cYell, "аккаунт есть, подписки нет"))
+	case ops.MissingLogin:
+		parts = append(parts, t.c(cYell, "аккаунт есть, Claude не вошёл"))
+	default:
 		parts = append(parts, "аккаунт: "+h.Account)
-	} else {
-		parts = append(parts, t.c(cYell, "в Claude не вошёл"))
 	}
 	return strings.Join(parts, " · ")
 }

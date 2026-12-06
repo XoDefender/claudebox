@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"claudebox/internal/config"
 	"claudebox/internal/server"
 )
 
@@ -210,5 +211,53 @@ func TestNewProject(t *testing.T) {
 	}
 	if _, err := e.ops.NewProject(ctx, e.srv, "сайт визитка"); err != nil {
 		t.Fatalf("имя с пробелом и кириллицей: %v", err)
+	}
+}
+
+// К48: строка над меню знает, чего не хватает, — по статусу Claude Code и
+// данным программы.
+func TestMissingForHeader(t *testing.T) {
+	in := AuthState{Installed: true, LoggedIn: true, Plan: "max"}
+	free := AuthState{Installed: true, LoggedIn: true, Plan: "free"}
+	out := AuthState{Installed: true}
+	cases := []struct {
+		st   AuthState
+		cfg  config.Config
+		want Missing
+	}{
+		{in, config.Config{}, ""},
+		{free, config.Config{ClaudeAccount: true}, MissingSubscription},
+		{out, config.Config{}, MissingAccount},
+		{out, config.Config{ClaudeAccount: true}, MissingLogin},
+		{out, config.Config{ClaudeAccount: true, NoSubscription: true}, MissingSubscription},
+	}
+	for _, c := range cases {
+		if got := missingFor(c.st, c.cfg); got != c.want {
+			t.Errorf("%+v %+v: %q, ждали %q", c.st, c.cfg, got, c.want)
+		}
+	}
+	// План из файла входа (быстрые факты) — когда статус его не назвал.
+	if st := ParseAuth(map[string]string{"claude_version": "2", "credentials": "1", "plan": "free"}); !st.Free() {
+		t.Fatalf("план из фактов не учтён: %+v", st)
+	}
+}
+
+// «Подписки нет» запоминается для строки над меню и забывается, когда Claude
+// заработал.
+func TestStartRemembersNoSubscription(t *testing.T) {
+	e := newStartEnv(t, "free")
+	if _, err := e.ops.start(context.Background(), e.srv, setupStartUI{&recUI{}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := e.ops.Store.Load(); !cfg.NoSubscription {
+		t.Fatal("«нет подписки» не запомнено")
+	}
+	e.plan = "max"
+	e.setLoggedIn(t, "max")
+	if res, err := e.ops.Start(context.Background(), e.srv, startTestUI{recUI: &recUI{}}); err != nil || !res.Ready {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if cfg, _ := e.ops.Store.Load(); cfg.NoSubscription {
+		t.Fatal("«нет подписки» не забыто")
 	}
 }

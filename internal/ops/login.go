@@ -292,6 +292,8 @@ func ParseAuth(f map[string]string) AuthState {
 	}
 	if m := planRe.FindStringSubmatch(status); m != nil {
 		st.Plan = strings.ToLower(m[1])
+	} else if st.LoggedIn {
+		st.Plan = strings.ToLower(strings.TrimSpace(f["plan"]))
 	}
 	return st
 }

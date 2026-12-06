@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"claudebox/internal/config"
 	"claudebox/internal/scripts"
 	"claudebox/internal/server"
 	"claudebox/internal/vscode"
@@ -36,6 +37,9 @@ type Header struct {
 	Account string
 	Online  bool
 	Err     error
+	// Missing — чего не хватает, чтобы Claude заработал (по статусу Claude
+	// Code и данным программы, без проверочного вопроса); "" — вошёл.
+	Missing Missing
 }
 
 // Status — данные для строки над меню.
@@ -68,7 +72,23 @@ func (o *Ops) Status(ctx context.Context) Header {
 			h.Account = "вошёл"
 		}
 	}
+	h.Missing = missingFor(st, cfg)
 	return h
+}
+
+// missingFor — чего не хватает, по статусу Claude Code и данным программы.
+func missingFor(st AuthState, cfg config.Config) Missing {
+	switch {
+	case st.LoggedIn && st.Free():
+		return MissingSubscription
+	case st.LoggedIn:
+		return ""
+	case cfg.NoSubscription:
+		return MissingSubscription
+	case cfg.ClaudeAccount:
+		return MissingLogin
+	}
+	return MissingAccount
 }
 
 // CheckItem — пункт проверки.
