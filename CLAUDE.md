@@ -31,7 +31,11 @@ claudebox — программа на компьютере ученика VibeCa
   `v*` то же делает `.github/workflows/release.yml` и выкладывает релиз в
   публичный `XoDefender/claudebox` — оттуда качает команда установки. `setup/install.ps1` генерируется
   `tools/gen-install-ps1` из `setup/install.ps1.tmpl` (русские строки — в
-  base64, файл ASCII): правь шаблон.
+  base64, файл ASCII): правь шаблон. Ссылку на инструкцию курса по
+  регистрации и оплате Claude, которую программа показывает ученику, сборка
+  берёт из `CLAUDEBOX_COURSE_GUIDE` (в GitHub — переменная репозитория с тем же
+  именем: Settings → Secrets and variables → Actions → Variables); нет её —
+  программа отсылает к инструкции курса без ссылки.
 
 ## Устройство
 

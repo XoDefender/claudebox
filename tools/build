@@ -3,11 +3,16 @@
 # dist/ вместе с установщиками и контрольными суммами — это файлы релиза.
 #   tools/build            версия — из git describe
 #   tools/build 0.1.0      своя версия
+#   CLAUDEBOX_COURSE_GUIDE=<адрес> — ссылка на инструкцию курса по регистрации
+#   и оплате Claude, которую программа показывает ученику
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
 VERSION="${VERSION#v}"
+# Ссылка на инструкцию курса по регистрации и оплате Claude (необязательно).
+GUIDE="${CLAUDEBOX_COURSE_GUIDE:-}"
+case "$GUIDE" in *"'"* | *" "*) echo "CLAUDEBOX_COURSE_GUIDE: адрес без пробелов и кавычек" >&2; exit 1 ;; esac
 rm -rf dist
 mkdir -p dist
 for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64; do
@@ -15,7 +20,7 @@ for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64; do
 	arch="${target#*/}"
 	out="dist/claudebox-$os-$arch"
 	[ "$os" = windows ] && out="$out.exe"
-	GOOS="$os" GOARCH="$arch" tools/go build -trimpath -ldflags "-s -w -X claudebox/internal/cli.Version=$VERSION" -o "$out" ./cmd/claudebox
+	GOOS="$os" GOARCH="$arch" tools/go build -trimpath -ldflags "-s -w -X claudebox/internal/cli.Version=$VERSION -X 'claudebox/internal/ops.CourseGuide=$GUIDE'" -o "$out" ./cmd/claudebox
 	# Установщики качают сжатую сборку: она в 2–3 раза меньше, а на медленной
 	# связи это минуты.
 	gzip -9 -n -k -f "$out"

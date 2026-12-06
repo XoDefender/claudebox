@@ -341,3 +341,28 @@ esac`)
 		t.Fatalf("не ответил: res=%+v err=%v", res, err)
 	}
 }
+
+// К45: на этапе «Подписка» — ссылка на инструкцию курса, если сборка её
+// задала; без неё — общий текст.
+func TestCourseGuideLink(t *testing.T) {
+	old := CourseGuide
+	t.Cleanup(func() { CourseGuide = old })
+	for _, guide := range []string{"", "https://example.com/course/claude"} {
+		CourseGuide = guide
+		e := newStartEnv(t, "free")
+		ui := startTestUI{recUI: &recUI{}}
+		if _, err := e.ops.Start(context.Background(), e.srv, ui); err != nil {
+			t.Fatal(err)
+		}
+		text := ui.text()
+		if !strings.Contains(text, "в инструкции курса") {
+			t.Fatalf("нет отсылки к инструкции: %s", text)
+		}
+		if guide != "" && !strings.Contains(text, guide) {
+			t.Fatalf("ссылка не показана: %s", text)
+		}
+		if guide == "" && strings.Contains(text, "https://example.com") {
+			t.Fatalf("ссылка без настройки: %s", text)
+		}
+	}
+}

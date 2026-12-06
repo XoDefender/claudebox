@@ -496,7 +496,7 @@ func (o *Ops) signIn(ctx context.Context, srv server.Server, b *BrowserSession, 
 		return err
 	}
 	o.openTab(b, ui)
-	ui.Note("Во вкладке " + b.URL + " открыт браузер сервера со страницей claude.ai. Войди в свой аккаунт Claude или зарегистрируйся — программа заметит это сама. Ctrl+C — прервать.")
+	ui.Note("Во вкладке " + b.URL + " открыт браузер сервера со страницей claude.ai. Войди в свой аккаунт Claude или зарегистрируйся (" + courseGuideNote("как зарегистрироваться") + ") — программа заметит это сама. Ctrl+C — прервать.")
 	if err := waitTabs(ctx, srv, b, ui, "Вход на claude.ai", accountWait, SignedInTab); err != nil {
 		return err
 	}

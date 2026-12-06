@@ -204,7 +204,7 @@ func (o *Ops) offerSubscription(ctx context.Context, srv server.Server, ui Start
 		return false, err
 	}
 	defer closePage()
-	ui.Note("Во вкладке открыта страница подписки Claude в браузере сервера. Оформи Pro или Max — оплата пойдёт из страны сервера (как оплатить — в инструкции курса).")
+	ui.Note("Во вкладке открыта страница подписки Claude в браузере сервера. Оформи Pro или Max — оплата пойдёт из страны сервера (" + courseGuideNote("как оплатить") + ").")
 	return payer.ConfirmPaid("Подписка оформлена — проверить?"), nil
 }
 

@@ -17,6 +17,8 @@ jobs:
       - name: test
         run: tools/go test ./...
       - name: build
+        env:
+          CLAUDEBOX_COURSE_GUIDE: ${{ vars.CLAUDEBOX_COURSE_GUIDE }}
         run: tools/build "${GITHUB_REF_NAME#v}"
       - name: publish
         env:
