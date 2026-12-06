@@ -27,7 +27,7 @@ func TestVerifyClaude(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newTestEnv(t)
 			fakeBin(t, e.srv, "claude", c.script)
-			err := e.ops.VerifyClaude(ctx, e.srv)
+			err := e.ops.VerifyClaude(ctx, e.srv, &recUI{})
 			if c.ok {
 				if err != nil {
 					t.Fatalf("ответ есть, а проверка не прошла: %v", err)
@@ -52,7 +52,7 @@ func TestVerifyClaudeNoSubscription(t *testing.T) {
 	} {
 		e := newTestEnv(t)
 		fakeBin(t, e.srv, "claude", `echo "`+c.msg+`"; exit `+c.code)
-		err := e.ops.VerifyClaude(context.Background(), e.srv)
+		err := e.ops.VerifyClaude(context.Background(), e.srv, &recUI{})
 		if !IsNoSubscription(err) {
 			t.Fatalf("%q (код %s): ждали «нет подписки», получили %v", c.msg, c.code, err)
 		}
@@ -66,15 +66,15 @@ func TestVerifyClaudeNoSubscription(t *testing.T) {
 
 func TestParseAuthPlan(t *testing.T) {
 	free := ParseAuth(map[string]string{"claude_version": "2", "auth_status": `{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "free"}`})
-	if !free.Free() || free.Plan != "free" {
+	if !free.FreePlan() || free.Plan != "free" {
 		t.Fatalf("бесплатный план не узнан: %+v", free)
 	}
 	max := ParseAuth(map[string]string{"claude_version": "2", "auth_status": `{"loggedIn": true, "subscriptionType": "max", "planTier": "max_5x"}`})
-	if max.Free() || max.Plan != "max" {
+	if max.FreePlan() || max.Plan != "max" {
 		t.Fatalf("max: %+v", max)
 	}
 	unknown := ParseAuth(map[string]string{"claude_version": "2", "auth_status": `{"loggedIn": true}`})
-	if unknown.Free() {
+	if unknown.FreePlan() {
 		t.Fatal("план не назван — это ещё не «нет подписки»")
 	}
 }

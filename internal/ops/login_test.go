@@ -205,7 +205,7 @@ esac`)
 }
 
 // К49: ученик ушёл — долго не возвращался или закрыл вкладку. Это остановка
-// этапа (StoppedError) с командой claudebox start, а не сбой.
+// этапа («ученик ушёл») с командой claudebox start, а не сбой.
 func TestSignInStopped(t *testing.T) {
 	e := newTestEnv(t)
 	oldPoll, oldWait := loginPoll, accountWait

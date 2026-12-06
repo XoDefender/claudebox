@@ -237,12 +237,12 @@ func TestMissingForHeader(t *testing.T) {
 		{out, config.Config{ClaudeAccount: true, ClaudeMissing: "check"}, MissingLogin},
 	}
 	for _, c := range cases {
-		if got := missingFor(c.st, c.cfg); got != c.want {
+		if got := missingForHeader(c.st, c.cfg); got != c.want {
 			t.Errorf("%+v %+v: %q, ждали %q", c.st, c.cfg, got, c.want)
 		}
 	}
 	// План из файла входа (быстрые факты) — когда статус его не назвал.
-	if st := ParseAuth(map[string]string{"claude_version": "2", "credentials": "1", "plan": "free"}); !st.Free() {
+	if st := ParseAuth(map[string]string{"claude_version": "2", "credentials": "1", "plan": "free"}); !st.FreePlan() {
 		t.Fatalf("план из фактов не учтён: %+v", st)
 	}
 }
@@ -276,7 +276,7 @@ func TestStartStoppedByStudent(t *testing.T) {
 			if account {
 				e.ops.rememberAccount()
 			}
-			return nil, &StoppedError{&Problem{What: "Вход на claude.ai не завершён: вкладка с браузером сервера закрыта", Do: "продолжить: " + Cmd("start")}}
+			return nil, studentLeft("Вход на claude.ai не завершён: вкладка с браузером сервера закрыта")
 		}
 		ui := startTestUI{recUI: &recUI{confirm: true}}
 		res, err := e.ops.Start(context.Background(), e.srv, ui)
@@ -308,7 +308,7 @@ func TestStartMissingAfterStop(t *testing.T) {
 	}{
 		{"сбой до входа на claude.ai", false, false, &Problem{What: "Не удалось открыть страницу в браузере сервера"}, MissingAccount},
 		{"вход Claude Code не подтвердился", true, false, &Problem{What: "Claude Code не подтвердил вход"}, MissingLogin},
-		{"Claude не пускает адрес", false, false, &RegionBlockedError{&Problem{What: "страна закрыта"}}, MissingRegion},
+		{"Claude не пускает адрес", false, false, regionBlocked(&Problem{What: "страна закрыта"}), MissingRegion},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

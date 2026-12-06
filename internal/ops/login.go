@@ -3,8 +3,6 @@ package ops
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -231,8 +229,8 @@ type AuthState struct {
 	Plan string
 }
 
-// Free — Claude Code вошёл в аккаунт без подписки.
-func (s AuthState) Free() bool {
+// FreePlan — Claude Code вошёл в аккаунт без подписки.
+func (s AuthState) FreePlan() bool {
 	switch s.Plan {
 	case "", "pro", "max", "team", "enterprise":
 		return false
@@ -250,54 +248,6 @@ var (
 
 // NoSubscriptionText — в тексте Claude Code сказано, что нужна подписка.
 func NoSubscriptionText(s string) bool { return noSubscriptionRe.MatchString(s) }
-
-// NoSubscriptionError — у аккаунта Claude нет подписки Pro или Max: это
-// этап «Подписка» claudebox start, а не сбой. Печатается как Problem.
-type NoSubscriptionError struct{ *Problem }
-
-func (e *NoSubscriptionError) Unwrap() error { return e.Problem }
-
-// regionAdvice — что делать, когда Claude не пускает адрес сервера.
-const regionAdvice = "смени локацию сервера в панели провайдера или возьми сервер у другого провайдера; страны, где Claude доступен, — на anthropic.com/supported-countries"
-
-// RegionBlockedError — Claude не пускает адрес сервера (страна или сеть
-// провайдера): входом и подпиской это не лечится, нужен другой сервер.
-type RegionBlockedError struct{ *Problem }
-
-func (e *RegionBlockedError) Unwrap() error { return e.Problem }
-
-// IsRegionBlocked — остановка из-за того, что Claude не пускает адрес сервера.
-func IsRegionBlocked(err error) bool {
-	var e *RegionBlockedError
-	return errors.As(err, &e)
-}
-
-// StoppedError — ученик не довёл этап: закрыл вкладку или долго не
-// возвращался. Не сбой: claudebox start продолжит с этого этапа.
-type StoppedError struct{ *Problem }
-
-func (e *StoppedError) Unwrap() error { return e.Problem }
-
-// IsStopped — этап остановлен, потому что ученик ушёл.
-func IsStopped(err error) bool {
-	var e *StoppedError
-	return errors.As(err, &e)
-}
-
-// IsNoSubscription — остановка из-за того, что у аккаунта нет подписки.
-func IsNoSubscription(err error) bool {
-	var e *NoSubscriptionError
-	return errors.As(err, &e)
-}
-
-// noSubscription — остановка «нет подписки».
-func noSubscription(detail string) error {
-	return &NoSubscriptionError{&Problem{
-		What:   "У аккаунта Claude нет подписки Pro или Max — без неё Claude Code не работает",
-		Do:     "оформи подписку и продолжи: " + Cmd("start"),
-		Detail: strings.TrimSpace(detail),
-	}}
-}
 
 // loginPane — что сейчас в окне входа Claude Code; history — с прокруткой
 // назад (длинная ссылка входа могла уехать вверх).
@@ -340,7 +290,7 @@ func ParseAuth(f map[string]string) AuthState {
 }
 
 func (o *Ops) authState(ctx context.Context, srv server.Server) AuthState {
-	out, _ := server.Output(ctx, srv, `export PATH="$HOME/.local/bin:$PATH"
+	out, _ := server.Output(ctx, srv, claudeOnPath+`
 printf 'claude_version=%s\n' "$(claude --version 2>/dev/null | head -1)"
 printf 'auth_status=%s\n' "$(claude auth status 2>/dev/null | tr '\r\n' '  ')"
 if [ -s "$HOME/.claude/.credentials.json" ]; then echo credentials=1; else echo credentials=0; fi
@@ -349,6 +299,10 @@ printf 'account_email=%s\n' "$(grep -o '"emailAddress"[[:space:]]*:[[:space:]]*"
 }
 
 const loginTmux = `tmux -L claudebox-login`
+
+// claudeOnPath — начало команды на сервере, которой нужен claude: он лежит в
+// ~/.local/bin, а вход по SSH без профиля этой папки в PATH не знает.
+const claudeOnPath = `export PATH="$HOME/.local/bin:$PATH"`
 
 // Login — вход в Claude через браузер на сервере: Claude видит один адрес и
 // одну страну — сервера. Вход Claude Code запускается на сервере, его ссылка
@@ -362,7 +316,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 		return nil, ctx.Err()
 	}
 	if reach.Blocked != "" {
-		return nil, &RegionBlockedError{&Problem{What: reachMessage(reach.Blocked), Do: regionAdvice}}
+		return nil, regionBlocked(&Problem{What: reachMessage(reach.Blocked), Do: regionAdvice})
 	}
 	if !reach.Checked {
 		ui.Warn("Сервер не смог связаться с Anthropic — проверить доступ заранее не вышло, пробую войти")
@@ -389,7 +343,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	// Вход Claude Code — в отдельном tmux: ему нужен терминал. Окно широкое,
 	// чтобы длинная ссылка не переносилась.
 	start := loginTmux + ` kill-server 2>/dev/null || true
-` + loginTmux + ` new-session -d -s login -x 1000 -y 50 'export PATH="$HOME/.local/bin:$PATH"; claude auth login; sleep 120'`
+` + loginTmux + ` new-session -d -s login -x 1000 -y 50 '` + claudeOnPath + `; claude auth login; sleep 120'`
 	if _, err := server.Output(ctx, srv, start); err != nil {
 		return nil, problem("Не удалось запустить вход Claude Code на сервере", "повтори: "+Cmd("login"), err)
 	}
@@ -455,10 +409,6 @@ func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
 	}
 	return "", &Problem{What: "Claude Code на сервере не выдал ссылку входа", Do: "повтори: " + Cmd("login"), Detail: strings.TrimSpace(pane)}
 }
-
-// challengeWarnAfter — сколько вкладка claude.ai может стоять на проверке
-// Cloudflare, прежде чем ученик получит совет.
-var challengeWarnAfter = 30 * time.Second
 
 func waitCallback(ctx context.Context, srv server.Server, b *BrowserSession, ui UI) (Callback, error) {
 	var cb Callback
@@ -526,40 +476,6 @@ func openInServerBrowser(ctx context.Context, srv server.Server, page string) er
 func (o *Ops) openTab(b *BrowserSession, ui UI) {
 	if err := o.Desktop.OpenURL(b.URL); err != nil {
 		ui.Warn("Открой в браузере компьютера: " + b.URL)
-	}
-}
-
-// waitTabs опрашивает вкладки браузера сервера, пока found их не узнает.
-// Ученик закрыл вкладку или не вернулся за wait — StoppedError: этап stage
-// («Вход на claude.ai») не завершён, claudebox start продолжит с него. Если
-// claude.ai долго стоит на проверке Cloudflare, ученик получает совет.
-func waitTabs(ctx context.Context, srv server.Server, b *BrowserSession, ui UI, stage string, wait time.Duration, found func(tabs []byte) bool) error {
-	deadline := time.Now().Add(wait)
-	var challengeSince time.Time
-	warned := false
-	for {
-		out, _ := server.Output(ctx, srv, browserHelper+` tabs 2>/dev/null || true`)
-		if found([]byte(out)) {
-			return nil
-		}
-		switch {
-		case b != nil && b.TabClosed():
-			return &StoppedError{&Problem{What: stage + " не завершён: вкладка с браузером сервера закрыта", Do: "продолжить: " + Cmd("start")}}
-		case !time.Now().Before(deadline):
-			return &StoppedError{&Problem{What: fmt.Sprintf("%s не завершён за %d мин.", stage, int(wait.Minutes())), Do: "продолжить: " + Cmd("start")}}
-		}
-		switch {
-		case !ChallengeTab([]byte(out)):
-			challengeSince = time.Time{}
-		case challengeSince.IsZero():
-			challengeSince = time.Now()
-		case !warned && time.Since(challengeSince) >= challengeWarnAfter:
-			warned = true
-			ui.Warn("claude.ai показывает этому серверу проверку «вы не робот». Пройди её во вкладке; если она не проходит или повторяется — Claude не пускает адрес этого сервера: выбери другую локацию или провайдера.")
-		}
-		if err := sleepCtx(ctx, loginPoll); err != nil {
-			return err
-		}
 	}
 }
 

@@ -72,17 +72,17 @@ func (o *Ops) Status(ctx context.Context) Header {
 			h.Account = "вошёл"
 		}
 	}
-	h.Missing = missingFor(st, cfg)
+	h.Missing = missingForHeader(st, cfg)
 	return h
 }
 
-// missingFor — чего не хватает, по статусу Claude Code и запомненному итогу
+// missingForHeader — чего не хватает, по статусу Claude Code и запомненному итогу
 // последних этапов (статус не знает, отвечает ли Claude: подписку без плана
 // в статусе, страну и ответ на проверочный вопрос помнит программа).
-func missingFor(st AuthState, cfg config.Config) Missing {
+func missingForHeader(st AuthState, cfg config.Config) Missing {
 	last := Missing(cfg.ClaudeMissing)
 	if st.LoggedIn {
-		if st.Free() {
+		if st.FreePlan() {
 			return MissingSubscription
 		}
 		switch last {

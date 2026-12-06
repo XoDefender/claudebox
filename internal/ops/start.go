@@ -56,7 +56,7 @@ const startRounds = 3
 // каждом запуске — по статусу Claude Code и запомненному аккаунту, — так
 // что прерванный этап продолжается с того же места.
 func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartResult, error) {
-	res, err := o.stages(ctx, srv, ui)
+	res, err := o.walkStages(ctx, srv, ui)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -65,20 +65,17 @@ func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartR
 	}
 	if err != nil && res.Missing == "" {
 		res.Ready = false
-		res.Missing = o.missingAfter(ctx, srv, err)
+		res.Missing = o.missingAfterStop(ctx, srv, err)
 	}
 	o.rememberMissing(res.Missing)
 	return res, err
 }
 
-// missingAfter — чего не хватает, когда этап остановился ошибкой: по самой
-// ошибке, статусу Claude Code и запомненному аккаунту.
-func (o *Ops) missingAfter(ctx context.Context, srv server.Server, err error) Missing {
-	switch {
-	case IsNoSubscription(err):
-		return MissingSubscription
-	case IsRegionBlocked(err):
-		return MissingRegion
+// missingAfterStop — чего не хватает, когда этап остановился ошибкой: по
+// самой остановке, статусу Claude Code и запомненному аккаунту.
+func (o *Ops) missingAfterStop(ctx context.Context, srv server.Server, err error) Missing {
+	if m := stopMissing(err); m != "" {
+		return m
 	}
 	if o.authState(ctx, srv).LoggedIn {
 		return MissingCheck
@@ -99,7 +96,9 @@ func (o *Ops) rememberMissing(m Missing) {
 	})
 }
 
-func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI) (*StartResult, error) {
+// walkStages проходит этапы по порядку: аккаунт и вход Claude Code,
+// подписка, проверочный вопрос.
+func (o *Ops) walkStages(ctx context.Context, srv server.Server, ui StartUI) (*StartResult, error) {
 	res := &StartResult{}
 	for round := 0; round < startRounds; round++ {
 		st := o.authState(ctx, srv)
@@ -153,12 +152,11 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI) (*Start
 			o.rememberAccount()
 		}
 
-		if !needSub && st.Free() {
+		if !needSub && st.FreePlan() {
 			needSub = true
 		}
 		if !needSub {
-			ui.Note("Проверяю, что Claude на сервере отвечает…")
-			err := o.VerifyClaude(ctx, srv)
+			err := o.VerifyClaude(ctx, srv, ui)
 			if err == nil {
 				res.Ready, res.Missing = true, ""
 				return res, nil
@@ -185,10 +183,10 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI) (*Start
 			return res, nil
 		}
 		// План Claude Code узнаёт при входе — входим заново.
-		_, _ = server.Output(ctx, srv, `export PATH="$HOME/.local/bin:$PATH"; claude auth logout >/dev/null 2>&1 || true`)
+		_, _ = server.Output(ctx, srv, claudeOnPath+`; claude auth logout >/dev/null 2>&1 || true`)
 	}
 	res.Missing = MissingSubscription
-	return res, &NoSubscriptionError{&Problem{
+	return res, &StageStop{Missing: MissingSubscription, Problem: &Problem{
 		What: "Подписка Claude Pro или Max на этом аккаунте так и не появилась",
 		Do:   "проверь на claude.ai (Настройки → Подписка), что оплата прошла и аккаунт тот же, затем: " + Cmd("start"),
 	}}

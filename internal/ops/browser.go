@@ -188,3 +188,41 @@ func stopBrowser(srv server.Server) error {
 	_, err := server.Output(ctx, srv, browserHelper+` stop`)
 	return err
 }
+
+// challengeWarnAfter — сколько вкладка claude.ai может стоять на проверке
+// Cloudflare, прежде чем ученик получит совет.
+var challengeWarnAfter = 30 * time.Second
+
+// waitTabs опрашивает вкладки браузера сервера, пока found их не узнает.
+// Ученик закрыл вкладку или не вернулся за wait — остановка «ученик ушёл»: этап stage
+// («Вход на claude.ai») не завершён, claudebox start продолжит с него. Если
+// claude.ai долго стоит на проверке Cloudflare, ученик получает совет.
+func waitTabs(ctx context.Context, srv server.Server, b *BrowserSession, ui UI, stage string, wait time.Duration, found func(tabs []byte) bool) error {
+	deadline := time.Now().Add(wait)
+	var challengeSince time.Time
+	warned := false
+	for {
+		out, _ := server.Output(ctx, srv, browserHelper+` tabs 2>/dev/null || true`)
+		if found([]byte(out)) {
+			return nil
+		}
+		switch {
+		case b != nil && b.TabClosed():
+			return studentLeft(stage + " не завершён: вкладка с браузером сервера закрыта")
+		case !time.Now().Before(deadline):
+			return studentLeft(fmt.Sprintf("%s не завершён за %d мин.", stage, int(wait.Minutes())))
+		}
+		switch {
+		case !ChallengeTab([]byte(out)):
+			challengeSince = time.Time{}
+		case challengeSince.IsZero():
+			challengeSince = time.Now()
+		case !warned && time.Since(challengeSince) >= challengeWarnAfter:
+			warned = true
+			ui.Warn("claude.ai показывает этому серверу проверку «вы не робот». Пройди её во вкладке; если она не проходит или повторяется — Claude не пускает адрес этого сервера: выбери другую локацию или провайдера.")
+		}
+		if err := sleepCtx(ctx, loginPoll); err != nil {
+			return err
+		}
+	}
+}

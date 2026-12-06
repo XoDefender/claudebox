@@ -23,23 +23,22 @@ var verifyWait = 3 * time.Minute
 
 // VerifyClaude задаёт Claude на сервере настоящий короткий вопрос (от имени
 // dev). nil — Claude ответил. Итог запоминается для строки над меню.
-func (o *Ops) VerifyClaude(ctx context.Context, srv server.Server) error {
+func (o *Ops) VerifyClaude(ctx context.Context, srv server.Server, ui UI) error {
+	ui.Note("Проверяю, что Claude на сервере отвечает…")
 	err := verifyClaude(ctx, srv)
 	if ctx.Err() == nil {
-		o.rememberMissing(verifyMissing(err))
+		o.rememberMissing(missingAfterVerify(err))
 	}
 	return err
 }
 
-// verifyMissing — чего не хватает по итогу проверочного вопроса.
-func verifyMissing(err error) Missing {
-	switch {
-	case err == nil:
+// missingAfterVerify — чего не хватает по итогу проверочного вопроса.
+func missingAfterVerify(err error) Missing {
+	if err == nil {
 		return ""
-	case IsNoSubscription(err):
-		return MissingSubscription
-	case IsRegionBlocked(err):
-		return MissingRegion
+	}
+	if m := stopMissing(err); m != "" {
+		return m
 	}
 	return MissingCheck
 }
@@ -47,8 +46,10 @@ func verifyMissing(err error) Missing {
 func verifyClaude(ctx context.Context, srv server.Server) error {
 	vctx, cancel := context.WithTimeout(ctx, verifyWait)
 	defer cancel()
-	out, err := server.Output(vctx, srv, `export PATH="$HOME/.local/bin:$PATH"; cd "$HOME"
-if command -v timeout >/dev/null 2>&1; then timeout 170 claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1
+	// Сервер обрывает claude чуть раньше, чем программа перестаёт ждать.
+	limit := fmt.Sprint(int((verifyWait - 10*time.Second).Seconds()))
+	out, err := server.Output(vctx, srv, claudeOnPath+`; cd "$HOME"
+if command -v timeout >/dev/null 2>&1; then timeout `+limit+` claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1
 else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 	answer := strings.TrimSpace(out)
 	if err == nil && verifyAnswerRe.MatchString(answer) {
@@ -73,7 +74,7 @@ else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 	case containsAny(a, "/login", "not logged in", "log in", "login", "oauth", "api key", "authentication", "401", "unauthorized"):
 		return &Problem{What: "Claude на сервере не ответил на проверочный вопрос: вход Claude Code не действует", Do: "войди в Claude заново: " + Cmd("login"), Detail: detail}
 	case containsAny(a, "not available", "unsupported", "region", "country", "403", "forbidden"):
-		return &RegionBlockedError{&Problem{What: "Claude на сервере не ответил на проверочный вопрос: Claude не пускает адрес этого сервера", Do: regionAdvice, Detail: detail}}
+		return regionBlocked(&Problem{What: "Claude на сервере не ответил на проверочный вопрос: Claude не пускает адрес этого сервера", Do: regionAdvice, Detail: detail})
 	}
 	return &Problem{What: "Claude на сервере не ответил на проверочный вопрос", Do: "проверь, что не так: " + Cmd("check") + "; потом повтори: " + Cmd("start"), Detail: detail}
 }

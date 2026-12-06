@@ -19,8 +19,11 @@ func (u uiAdapter) Step(n, total int, title string) {
 	u.a.t.Println(u.a.t.c(cBold, fmt.Sprintf("[%d/%d] %s", n, total, title)))
 }
 func (u uiAdapter) Info(msg string) { u.a.t.OK(msg) }
-func (u uiAdapter) Warn(msg string) { u.a.t.Warn(msg) }
-func (u uiAdapter) Note(msg string) { u.a.t.Note(msg) }
+
+// Confirm — вопрос «да/нет», по умолчанию «нет».
+func (u uiAdapter) Confirm(q string) bool { return u.a.t.Confirm(q, false) }
+func (u uiAdapter) Warn(msg string)       { u.a.t.Warn(msg) }
+func (u uiAdapter) Note(msg string)       { u.a.t.Note(msg) }
 func (u uiAdapter) Progress(label string, done, total int64) {
 	u.a.t.Progress(label, done, total, ops.FormatBytes)
 }
@@ -38,8 +41,6 @@ func (u setupUI) AskPassword(host string) (string, error) {
 	}
 	return pw, err
 }
-
-func (u setupUI) Confirm(q string) bool { return u.a.t.Confirm(q, false) }
 
 func (u setupUI) ShowNewComputerKey(addCmd, consoleCmd string) {
 	t := u.a.t
@@ -399,8 +400,7 @@ func (a *app) cmdLogin(ctx context.Context, args []string) error {
 		return err
 	}
 	a.t.OK("Claude Code на сервере вошёл" + ops.AccountSuffix(res.Email))
-	a.t.Note("Проверяю, что Claude на сервере отвечает…")
-	if err := a.ops.VerifyClaude(ctx, srv); err != nil {
+	if err := a.ops.VerifyClaude(ctx, srv, uiAdapter{a}); err != nil {
 		return err
 	}
 	a.t.OK("Claude на сервере отвечает. Панель Claude Code в VS Code на сервере пользуется тем же входом.")
@@ -414,7 +414,6 @@ type startUI struct{ uiAdapter }
 func (u startUI) Interruptible(ctx context.Context) (context.Context, context.CancelFunc) {
 	return u.a.sig.Scope(ctx)
 }
-func (u startUI) Confirm(q string) bool { return u.a.t.Confirm(q, false) }
 func (u startUI) ConfirmPaid(q string) bool {
 	if !u.a.t.tty {
 		return false
