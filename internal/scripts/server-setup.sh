@@ -38,13 +38,18 @@ claudebox_setup() {
 		os_ver="$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")"
 		pretty="$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-}")"
 	fi
-	case "$os_id:$os_ver" in
-		ubuntu:22.04 | ubuntu:24.04 | debian:12 | debian:13) ;;
-		*)
-			ev "unsupported-os ${pretty:-$(uname -sr)}"
-			exit 10
-			;;
-	esac
+	# Ubuntu 22.04 и новее, Debian 12 и новее: новые выпуски проходят без
+	# правки списка (тот же порог — в CheckOS).
+	local os_major="${os_ver%%.*}"
+	case "$os_major" in '' | *[!0-9]*) os_major=0 ;; esac
+	case "$os_id" in
+		ubuntu) [ "$os_major" -ge 22 ] ;;
+		debian) [ "$os_major" -ge 12 ] ;;
+		*) false ;;
+	esac || {
+		ev "unsupported-os ${pretty:-$(uname -sr)}"
+		exit 10
+	}
 	local arch
 	arch="$(uname -m)"
 	case "$arch" in

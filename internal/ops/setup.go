@@ -29,7 +29,7 @@ var SetupSteps = []string{"Ключ", "Сервер", "Claude Code", "Настр
 
 // Рекомендации по серверу — для предупреждений.
 const (
-	RecommendedServer = "рекомендуется 8 ядер (лучше выделенные), 16 ГБ памяти, от 200 ГБ NVMe, Ubuntu 24.04, Европа рядом с Россией"
+	RecommendedServer = "рекомендуется 8 ядер (лучше выделенные), 16 ГБ памяти, от 200 ГБ NVMe, Ubuntu 24.04 или 26.04, Европа рядом с Россией"
 	minMemMB          = 7400 // «8 ГБ» у провайдера — это около 7,7 ГБ в системе
 	minCPUs           = 4
 	minDiskGB         = 90
@@ -376,12 +376,17 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 // OSInfo — система сервера.
 type OSInfo struct{ ID, Version, Pretty, Arch string }
 
-// CheckOS — поддерживается ли система сервера: Ubuntu 22.04/24.04 или
-// Debian 12/13 на x86_64 или arm64.
+// Самые старые поддерживаемые выпуски. Новые проходят без правки списка —
+// тот же порог в server-setup.sh.
+const (
+	minUbuntu = 22
+	minDebian = 12
+)
+
+// CheckOS — поддерживается ли система сервера: Ubuntu 22.04 и новее или
+// Debian 12 и новее на x86_64 или arm64.
 func CheckOS(i OSInfo) error {
-	switch i.ID + ":" + i.Version {
-	case "ubuntu:22.04", "ubuntu:24.04", "debian:12", "debian:13":
-	default:
+	if !supportedOS(i.ID, i.Version) {
 		name := i.Pretty
 		if name == "" {
 			name = strings.TrimSpace(i.ID + " " + i.Version)
@@ -396,14 +401,30 @@ func CheckOS(i OSInfo) error {
 	return nil
 }
 
+// supportedOS — Ubuntu или Debian не старше minUbuntu/minDebian (по старшей
+// части VERSION_ID: «26.04» → 26, «13» → 13).
+func supportedOS(id, version string) bool {
+	major, err := strconv.Atoi(strings.SplitN(version, ".", 2)[0])
+	if err != nil {
+		return false
+	}
+	switch id {
+	case "ubuntu":
+		return major >= minUbuntu
+	case "debian":
+		return major >= minDebian
+	}
+	return false
+}
+
 // osProblem — система сервера не поддерживается; на сервере ничего не изменено.
 func osProblem(name, detail string) *Problem {
 	if name == "" {
 		name = "неизвестная система"
 	}
 	return &Problem{
-		What:   "На сервере не Ubuntu/Debian (" + name + ") — переустанови его на Ubuntu 24.04 в панели провайдера",
-		Do:     "поддерживаются Ubuntu 22.04/24.04 и Debian 12/13; на сервере ничего не изменено",
+		What:   "Система сервера не подходит (" + name + ") — переустанови его на Ubuntu 24.04 или 26.04 в панели провайдера",
+		Do:     "подходят Ubuntu 22.04 и новее, Debian 12 и новее; на сервере ничего не изменено",
 		Detail: detail,
 	}
 }

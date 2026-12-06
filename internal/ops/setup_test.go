@@ -244,18 +244,26 @@ func TestConnectForSetupReinstalledServer(t *testing.T) {
 
 // К5: неподдерживаемая система — остановка с перечнем поддерживаемых.
 func TestCheckOS(t *testing.T) {
-	for _, ok := range []OSInfo{{"ubuntu", "24.04", "", "x86_64"}, {"ubuntu", "22.04", "", "aarch64"}, {"debian", "12", "", "x86_64"}, {"debian", "13", "", "x86_64"}} {
+	// Новые выпуски проходят без правки списка.
+	for _, ok := range []OSInfo{
+		{"ubuntu", "22.04", "", "aarch64"}, {"ubuntu", "24.04", "", "x86_64"}, {"ubuntu", "26.04", "Ubuntu 26.04 LTS", "x86_64"}, {"ubuntu", "28.04", "", "x86_64"},
+		{"debian", "12", "", "x86_64"}, {"debian", "13", "", "x86_64"}, {"debian", "14", "", "aarch64"},
+	} {
 		if err := CheckOS(ok); err != nil {
 			t.Errorf("%+v: %v", ok, err)
 		}
 	}
 	err := CheckOS(OSInfo{"centos", "9", "CentOS Stream 9", "x86_64"})
 	var p *Problem
-	if !errors.As(err, &p) || !strings.Contains(p.What, "CentOS Stream 9") || !strings.Contains(p.Do, "Ubuntu 22.04/24.04 и Debian 12/13") || !strings.Contains(p.Do, "ничего не изменено") {
+	if !errors.As(err, &p) || !strings.Contains(p.What, "CentOS Stream 9") || !strings.Contains(p.Do, "Ubuntu 22.04 и новее, Debian 12 и новее") || !strings.Contains(p.Do, "ничего не изменено") {
 		t.Fatalf("%v", err)
 	}
-	if err := CheckOS(OSInfo{"ubuntu", "20.04", "Ubuntu 20.04 LTS", "x86_64"}); err == nil {
-		t.Fatal("Ubuntu 20.04 принята")
+	// Старые выпуски и Debian testing без VERSION_ID.
+	for _, old := range []OSInfo{{"ubuntu", "20.04", "Ubuntu 20.04 LTS", "x86_64"}, {"debian", "11", "", "x86_64"}, {"debian", "", "Debian GNU/Linux forky/sid", "x86_64"}} {
+		err := CheckOS(old)
+		if !errors.As(err, &p) || !strings.Contains(p.What, "не подходит") {
+			t.Errorf("%+v принята: %v", old, err)
+		}
 	}
 	if err := CheckOS(OSInfo{"ubuntu", "24.04", "", "riscv64"}); err == nil {
 		t.Fatal("riscv64 принят")
