@@ -25,7 +25,7 @@ import (
 var newComputerPoll = 5 * time.Second
 
 // SetupSteps — шаги установки, как их видит ученик.
-var SetupSteps = []string{"Ключ", "Сервер", "Claude Code", "Настройка Claude", "Вход в Claude", "VS Code"}
+var SetupSteps = []string{"Ключ", "Сервер", "Claude Code", "Настройка Claude", "Аккаунт Claude", "VS Code"}
 
 // Рекомендации по серверу — для предупреждений.
 const (
@@ -264,6 +264,14 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	}
 
 	cfg.SetupDone = true
+	// Вход на claude.ai во время установки отмечен в данных программы
+	// отдельно — не затереть его прежней копией.
+	if cur, err := o.Store.Load(); err == nil && cur.ClaudeAccount {
+		cfg.ClaudeAccount = true
+	}
+	if res.LoggedIn {
+		cfg.ClaudeAccount = true
+	}
 	_ = o.Store.Save(cfg)
 	return res, nil
 }

@@ -1,8 +1,12 @@
 package ops
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFindLoginURL(t *testing.T) {
@@ -136,5 +140,62 @@ func TestCountryAndTimezone(t *testing.T) {
 	}
 	if traceLoc("fl=1 h=claude.ai ip=1.2.3.4 loc=nl tls=TLSv1.3") != "NL" {
 		t.Fatal("loc")
+	}
+}
+
+// К43: вкладка claude.ai на странице чата — аккаунт есть и вход выполнен;
+// страницы входа, регистрации и знакомства — ещё нет.
+func TestSignedInTab(t *testing.T) {
+	tab := func(u string) []byte { return []byte(`[{"type":"page","url":"` + u + `","title":"Claude"}]`) }
+	for _, u := range []string{"https://claude.ai/new", "https://claude.ai/chat/0b1c", "https://claude.ai/recents", "https://claude.ai/upgrade?from=x"} {
+		if !SignedInTab(tab(u)) {
+			t.Errorf("%s: вход не замечен", u)
+		}
+	}
+	for _, u := range []string{"https://claude.ai/login", "https://claude.ai/", "https://claude.ai/onboarding", "https://claude.ai/login?returnTo=/new", "https://accounts.google.com/new", "https://claude.ai.evil.example/new", "http://claude.ai/new"} {
+		if SignedInTab(tab(u)) {
+			t.Errorf("%s: принят за вход", u)
+		}
+	}
+	if SignedInTab([]byte("не json")) {
+		t.Error("мусор принят за вход")
+	}
+}
+
+// К12, К43: этап аккаунта открывает claude.ai в браузере сервера и вкладку
+// на компьютере, замечает вход сам и запоминает, что аккаунт есть.
+func TestSignInRemembersAccount(t *testing.T) {
+	e := newTestEnv(t)
+	oldPoll := loginPoll
+	loginPoll = 10 * time.Millisecond
+	t.Cleanup(func() { loginPoll = oldPoll })
+	opened := filepath.Join(e.srv.Home, "opened")
+	// Браузер сервера: после открытия claude.ai вкладка через пару опросов
+	// уходит со страницы входа на чат.
+	write(t, filepath.Join(e.srv.Home, ".claudebox", "bin", "claudebox-browser"), `#!/bin/bash
+case "$1" in
+open) echo "$2" >> "$HOME/opened" ;;
+tabs)
+	n=$(cat "$HOME/polls" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$HOME/polls"
+	if [ $n -lt 3 ]; then echo '[{"url":"https://claude.ai/login"}]'; else echo '[{"url":"https://claude.ai/new"}]'; fi ;;
+esac`)
+	os.Chmod(filepath.Join(e.srv.Home, ".claudebox", "bin", "claudebox-browser"), 0o755)
+
+	ui := &recUI{}
+	b := &BrowserSession{URL: "http://127.0.0.1:47300/"}
+	if err := e.ops.signIn(context.Background(), e.srv, b, ui); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, opened); !strings.Contains(got, "claude.ai%2Flogin") {
+		t.Fatalf("в браузере сервера открыто: %q", got)
+	}
+	if len(e.desk.opened) != 1 || e.desk.opened[0] != b.URL {
+		t.Fatalf("на компьютере открыто: %v", e.desk.opened)
+	}
+	if cfg, _ := e.ops.Store.Load(); !cfg.ClaudeAccount {
+		t.Fatal("аккаунт не запомнен")
+	}
+	if !strings.Contains(ui.text(), "вход на claude.ai выполнен") {
+		t.Fatalf("ui: %s", ui.text())
 	}
 }

@@ -150,6 +150,40 @@ var codePageHosts = map[string]bool{
 	"claude.com":            true,
 }
 
+// claudeLoginPage — страница входа claude.ai; с неё же регистрируются.
+const claudeLoginPage = "https://claude.ai/login"
+
+// accountWait — сколько ждать входа или регистрации на claude.ai: регистрация
+// с подтверждением почты идёт дольше входа.
+var accountWait = 30 * time.Minute
+
+// chatPaths — страницы claude.ai, куда попадает только вошедший: вкладка на
+// одной из них значит, что аккаунт есть и вход выполнен. Страницы входа,
+// регистрации и знакомства сюда не входят.
+var chatPaths = []string{"/new", "/chat/", "/recents", "/projects", "/project/", "/settings", "/upgrade"}
+
+// SignedInTab — среди вкладок браузера claude.ai открыт на странице чата.
+func SignedInTab(tabsJSON []byte) bool {
+	var tabs []struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(tabsJSON, &tabs) != nil {
+		return false
+	}
+	for _, t := range tabs {
+		u, err := url.Parse(t.URL)
+		if err != nil || u.Scheme != "https" || strings.ToLower(u.Hostname()) != "claude.ai" {
+			continue
+		}
+		for _, p := range chatPaths {
+			if u.Path == strings.TrimSuffix(p, "/") || strings.HasPrefix(u.Path, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // FindCallback ищет среди вкладок браузера страницу с кодом входа.
 func FindCallback(tabsJSON []byte) (Callback, bool) {
 	var tabs []struct {
@@ -259,6 +293,12 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	defer b.Close()
 	defer server.Output(context.Background(), srv, loginTmux+` kill-server 2>/dev/null || true`)
 
+	// Аккаунт: вход или регистрация на claude.ai в браузере сервера. Кто уже
+	// входил, проходит сам — страница входа сразу уходит на чат.
+	if err := o.signIn(ctx, srv, b, ui); err != nil {
+		return nil, err
+	}
+
 	// Вход Claude Code — в отдельном tmux: ему нужен терминал. Окно широкое,
 	// чтобы длинная ссылка не переносилась.
 	start := loginTmux + ` kill-server 2>/dev/null || true
@@ -273,10 +313,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(loginURL))); err != nil {
 		return nil, problem("Не удалось открыть страницу входа в браузере сервера", "повтори: "+Cmd("login"), err)
 	}
-	if err := o.Desktop.OpenURL(b.URL); err != nil {
-		ui.Warn("Открой в браузере компьютера: " + b.URL)
-	}
-	ui.Note("Во вкладке " + b.URL + " открыт браузер сервера со страницей входа Claude. Войди в свой аккаунт — дальше всё произойдёт само. Ctrl+C — прервать вход.")
+	ui.Note("Во вкладке открылась страница подтверждения входа Claude Code — подтверди его (кнопка «Authorize»). Дальше всё произойдёт само. Ctrl+C — прервать вход.")
 
 	cb, err := waitCallback(ctx, srv, ui)
 	if err != nil {
@@ -334,13 +371,69 @@ func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
 var challengeWarnAfter = 30 * time.Second
 
 func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, error) {
-	deadline := time.Now().Add(loginUserWait)
+	var cb Callback
+	ok, err := waitTabs(ctx, srv, ui, loginUserWait, func(tabs []byte) (found bool) {
+		cb, found = FindCallback(tabs)
+		return found
+	})
+	if err != nil {
+		return Callback{}, err
+	}
+	if !ok {
+		return Callback{}, &Problem{
+			What: fmt.Sprintf("Вход в Claude не завершён за %d минут", int(loginUserWait.Minutes())),
+			Do:   "войти можно позже: " + Cmd("login"),
+		}
+	}
+	return cb, nil
+}
+
+// signIn — аккаунт claude.ai: в браузере сервера открывается страница входа
+// (с неё же регистрируются), на компьютере — вкладка с этим браузером.
+// Программа ждёт, пока вкладка дойдёт до страницы чата, и запоминает, что
+// аккаунт есть.
+func (o *Ops) signIn(ctx context.Context, srv server.Server, b *BrowserSession, ui UI) error {
+	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(claudeLoginPage))); err != nil {
+		return problem("Не удалось открыть claude.ai в браузере сервера", "повтори: "+Cmd("login"), err)
+	}
+	if err := o.Desktop.OpenURL(b.URL); err != nil {
+		ui.Warn("Открой в браузере компьютера: " + b.URL)
+	}
+	ui.Note("Во вкладке " + b.URL + " открыт браузер сервера со страницей claude.ai. Войди в свой аккаунт Claude или зарегистрируйся — программа заметит это сама. Ctrl+C — прервать.")
+	ok, err := waitTabs(ctx, srv, ui, accountWait, SignedInTab)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return &Problem{
+			What: fmt.Sprintf("Вход на claude.ai не завершён за %d минут", int(accountWait.Minutes())),
+			Do:   "продолжить можно позже: " + Cmd("login"),
+		}
+	}
+	o.rememberAccount()
+	ui.Info("Аккаунт Claude: вход на claude.ai выполнен")
+	return nil
+}
+
+// rememberAccount отмечает в данных программы, что аккаунт Claude есть.
+func (o *Ops) rememberAccount() {
+	if cfg, err := o.Store.Load(); err == nil && !cfg.ClaudeAccount {
+		cfg.ClaudeAccount = true
+		_ = o.Store.Save(cfg)
+	}
+}
+
+// waitTabs опрашивает вкладки браузера сервера, пока found их не узнает или
+// не выйдет время (ok=false). Если claude.ai долго стоит на проверке
+// Cloudflare, ученик получает совет.
+func waitTabs(ctx context.Context, srv server.Server, ui UI, wait time.Duration, found func(tabs []byte) bool) (ok bool, err error) {
+	deadline := time.Now().Add(wait)
 	var challengeSince time.Time
 	warned := false
 	for time.Now().Before(deadline) {
 		out, _ := server.Output(ctx, srv, browserHelper+` tabs 2>/dev/null || true`)
-		if cb, ok := FindCallback([]byte(out)); ok {
-			return cb, nil
+		if found([]byte(out)) {
+			return true, nil
 		}
 		switch {
 		case !ChallengeTab([]byte(out)):
@@ -352,13 +445,10 @@ func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, erro
 			ui.Warn("claude.ai показывает этому серверу проверку «вы не робот». Пройди её во вкладке; если она не проходит или повторяется — Claude не пускает адрес этого сервера: выбери другую локацию или провайдера.")
 		}
 		if err := sleepCtx(ctx, loginPoll); err != nil {
-			return Callback{}, err
+			return false, err
 		}
 	}
-	return Callback{}, &Problem{
-		What: fmt.Sprintf("Вход в Claude не завершён за %d минут", int(loginUserWait.Minutes())),
-		Do:   "войти можно позже: " + Cmd("login"),
-	}
+	return false, nil
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

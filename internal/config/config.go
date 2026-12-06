@@ -29,6 +29,9 @@ type Config struct {
 	Home string `json:"home,omitempty"`
 	// SetupDone — настройка хоть раз дошла до конца.
 	SetupDone bool `json:"setup_done,omitempty"`
+	// ClaudeAccount — аккаунт Claude есть: ученик хоть раз дошёл до страницы
+	// чата claude.ai в браузере сервера (или Claude Code на сервере вошёл).
+	ClaudeAccount bool `json:"claude_account,omitempty"`
 }
 
 // Store читает и пишет config.json в папке Dir.
