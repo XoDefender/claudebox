@@ -184,6 +184,10 @@ func (a *app) headerLine(h ops.Header) string {
 		}
 		return strings.Join(parts, "") + " · " + t.c(cRed, msg)
 	}
+	if h.Err != nil {
+		// Связь есть, а состояние Claude на сервере узнать не вышло.
+		return strings.Join(parts, "") + " · " + t.c(cYell, "состояние Claude не узналось — "+ops.Cmd("check"))
+	}
 	if h.Country != "" {
 		parts = append(parts, "Claude видит: "+h.Country)
 	} else {

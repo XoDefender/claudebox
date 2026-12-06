@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -14,10 +13,18 @@ import (
 // вход, подписку и страну: только он значит, что Claude работает.
 const verifyPrompt = "Ответь одним словом: готово"
 
-// verifyAnswerRe — ответ на verifyPrompt («Готово.», «готово»; на случай
-// ответа по-английски — «ready», «done»). Отказ или посторонний вывод с кодом
-// 0 ответом не считается.
-var verifyAnswerRe = regexp.MustCompile(`(?i)(готов|\bready\b|\bdone\b)`)
+// verifyAnswers — ответ на verifyPrompt: последняя непустая строка вывода
+// целиком, без знаков препинания и разметки («Готово.», «**готово**»; на
+// случай ответа по-английски — «Ready», «Done»). Слово внутри отказа или
+// ошибки («not ready», «Claude не готов…») ответом не считается.
+var verifyAnswers = map[string]bool{"готово": true, "готов": true, "ready": true, "done": true}
+
+// answered — в выводе claude -p ответ на проверочный вопрос.
+func answered(out string) bool {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	last := strings.ToLower(strings.TrimSpace(lines[len(lines)-1]))
+	return verifyAnswers[strings.Trim(last, " .!*_`\"'«»")]
+}
 
 var verifyWait = 3 * time.Minute
 
@@ -52,15 +59,15 @@ func verifyClaude(ctx context.Context, srv server.Server) error {
 if command -v timeout >/dev/null 2>&1; then timeout `+limit+` claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1
 else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 	answer := strings.TrimSpace(out)
-	if err == nil && verifyAnswerRe.MatchString(answer) {
-		return nil
-	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// Отказ без подписки — при любом коде выхода.
+	// Отказ без подписки — первым и при любом коде выхода.
 	if NoSubscriptionText(answer) {
 		return noSubscription(answer)
+	}
+	if err == nil && answered(answer) {
+		return nil
 	}
 	detail := answer
 	if detail == "" && err != nil {

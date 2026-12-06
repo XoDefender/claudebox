@@ -20,6 +20,9 @@ func TestVerifyClaude(t *testing.T) {
 		{"ответил по-английски", `echo "Ready"`, true, ""},
 		{"пустой ответ", `exit 0`, false, Cmd("check")},
 		{"посторонний вывод с кодом 0", `echo "Welcome to Claude Code"; exit 0`, false, Cmd("check")},
+		{"ответ в разметке после предупреждения", `printf 'Update available\n\n**Готово!**\n'`, true, ""},
+		{"not ready с кодом 0", `echo "Claude is not ready"; exit 0`, false, Cmd("check")},
+		{"не готов с кодом 0", `echo "Claude пока не готов"; exit 0`, false, Cmd("check")},
 		{"вход истёк", `echo "Invalid API key · Please run /login" >&2; exit 1`, false, "войди в Claude заново"},
 		{"страна закрыта", `echo "API Error: 403 forbidden: Request not allowed" ; exit 1`, false, "локацию сервера"},
 	}
@@ -49,6 +52,7 @@ func TestVerifyClaudeNoSubscription(t *testing.T) {
 		{"Claude Code requires a Claude Pro or Max subscription", "1"},
 		// К46: отказ с кодом 0 — тоже не «готово».
 		{"Claude Max or Pro is required to connect to Claude Code", "0"},
+		{"Not ready: Claude Max or Pro is required to connect to Claude Code", "0"},
 	} {
 		e := newTestEnv(t)
 		fakeBin(t, e.srv, "claude", `echo "`+c.msg+`"; exit `+c.code)
