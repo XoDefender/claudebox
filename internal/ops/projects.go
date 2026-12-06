@@ -70,6 +70,17 @@ func (o *Ops) OpenInVSCode(ctx context.Context, remotePath string) error {
 	return nil
 }
 
+// OpenServerWindow открывает окно VS Code, подключённое к серверу, в папке
+// проектов — без проекта. Домашняя папка на сервере берётся из данных
+// программы: связь с сервером для этого не нужна.
+func (o *Ops) OpenServerWindow(ctx context.Context) error {
+	cfg, err := o.Store.Load()
+	if err != nil || cfg.Home == "" {
+		return &Problem{What: "Не знаю домашнюю папку на сервере", Do: "запусти " + Cmd("setup") + " ещё раз"}
+	}
+	return o.OpenInVSCode(ctx, strings.TrimSuffix(cfg.Home, "/")+"/projects")
+}
+
 // OpenProject открывает проект сервера в VS Code.
 func (o *Ops) OpenProject(ctx context.Context, srv server.Server, name string) error {
 	if err := o.requireProject(ctx, srv, name); err != nil {

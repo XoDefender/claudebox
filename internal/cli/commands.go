@@ -117,12 +117,21 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 		t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + ops.HostOf(res.Addr) + " — рабочее место с Claude Code; Claude отвечает" + ops.AccountSuffix(res.Account) + ".")
 		t.Println("  Панель Claude Code в VS Code на сервере пользуется тем же входом.")
 		// Claude уже работает — сразу к первому проекту; окно VS Code
-		// откроется в нём.
+		// откроется в нём. Проект не открылся (отмена, «Не сейчас», нет
+		// связи) — окно VS Code, подключённое к серверу, всё равно нужно.
+		opened := false
 		if srv, err := a.ops.Connect(ctx); err == nil {
-			err = a.firstProject(ctx, srv, true)
+			opened, err = a.firstProject(ctx, srv)
 			srv.Close()
 			if err != nil {
 				a.printErr(err)
+			}
+		}
+		if !opened {
+			if err := a.ops.OpenServerWindow(ctx); err != nil {
+				a.printErr(err)
+			} else {
+				t.OK("Открыто окно VS Code, подключённое к серверу.")
 			}
 		}
 	} else {
@@ -136,6 +145,12 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 }
 
 func (a *app) cmdMove(ctx context.Context, args []string) error {
+	_, err := a.moveProject(ctx, args)
+	return err
+}
+
+// moveProject переносит проект на сервер; opened — проект открыт в VS Code.
+func (a *app) moveProject(ctx context.Context, args []string) (opened bool, err error) {
 	t := a.t
 	folder, copyFlag, openFlag := "", false, false
 	for _, arg := range args {
@@ -150,35 +165,35 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 	}
 	if folder == "" {
 		if !t.tty {
-			return &ops.Problem{What: "Не указана папка проекта", Do: ops.Cmd("move") + " <папка>"}
+			return false, &ops.Problem{What: "Не указана папка проекта", Do: ops.Cmd("move") + " <папка>"}
 		}
 		t.Note("Выбери папку проекта в открывшемся окне…")
 		f, err := a.ops.Desktop.PickFolder("Выбери папку проекта, которую перенести на сервер")
 		if err != nil {
-			return err
+			return false, err
 		}
 		if f == "" {
 			t.Note("Отменено — папка не выбрана.")
-			return nil
+			return false, nil
 		}
 		folder = f
 	}
 	srv, err := a.ops.Connect(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer srv.Close()
 	t.Note("Считаю объём и проверяю место на сервере…")
 	plan, err := a.ops.PrepareMove(ctx, srv, folder)
 	if err != nil {
-		return err
+		return false, err
 	}
 	name := plan.Name
 	if plan.Exists {
 		if copyFlag {
 			name = plan.FreeName
 		} else if !t.tty {
-			return &ops.Problem{
+			return false, &ops.Problem{
 				What: "Проект «" + plan.Name + "» уже есть на сервере — серверный не тронут",
 				Do:   "открыть серверный: " + ops.Cmd("open") + " " + quoteArg(plan.Name) + "; положить рядом как «" + plan.FreeName + "»: " + ops.Cmd("move") + " " + quoteArg(folder) + " --copy",
 			}
@@ -190,20 +205,21 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 				"Отменить",
 			}, 0, "↑↓ — выбрать, Enter — выполнить")
 			if err != nil {
-				return err
+				return false, err
 			}
 			switch {
 			case !ok || idx == 2:
 				t.Note("Отменено.")
-				return nil
+				return false, nil
 			case idx == 0:
-				return a.ops.OpenProject(ctx, srv, plan.Name)
+				err := a.ops.OpenProject(ctx, srv, plan.Name)
+				return err == nil, err
 			}
 			name = plan.FreeName
 		}
 	}
 	if plan.Free < plan.Need {
-		return &ops.NotEnoughSpaceError{Need: plan.Need, Free: plan.Free}
+		return false, &ops.NotEnoughSpaceError{Need: plan.Need, Free: plan.Free}
 	}
 	t.Note(fmt.Sprintf("Переношу «%s» на сервер: %d файлов, %s.", name, plan.Pack.Files(), ops.FormatBytes(plan.Pack.Bytes)))
 	if len(plan.Pack.Skipped) > 0 {
@@ -213,10 +229,10 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 		t.Progress("Перенос", done, total, ops.FormatBytes)
 	})
 	if errors.Is(err, ops.ErrNameTaken) {
-		return &ops.Problem{What: "Пока шёл перенос, на сервере появился проект «" + name + "» — серверный не тронут", Do: "запусти перенос ещё раз"}
+		return false, &ops.Problem{What: "Пока шёл перенос, на сервере появился проект «" + name + "» — серверный не тронут", Do: "запусти перенос ещё раз"}
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(res.Mismatch) > 0 {
 		t.Warn("git status на сервере отличается от компьютерного:\n" + strings.Join(res.Mismatch, "\n"))
@@ -229,12 +245,13 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 		open = t.Confirm("Открыть в VS Code?", true)
 	}
 	if open {
-		return a.ops.OpenInVSCode(ctx, res.Path)
+		err := a.ops.OpenInVSCode(ctx, res.Path)
+		return err == nil, err
 	}
 	if !t.tty {
 		t.Note("Открыть в VS Code: " + ops.Cmd("open") + " " + quoteArg(name))
 	}
-	return nil
+	return false, nil
 }
 
 func shortList(list []string, n int) string {
@@ -282,15 +299,21 @@ func (a *app) cmdOpen(ctx context.Context, args []string) error {
 		return err
 	}
 	defer srv.Close()
+	_, err = a.openExisting(ctx, srv, args)
+	return err
+}
+
+// openExisting открывает проект, который уже на сервере; opened — открыт.
+func (a *app) openExisting(ctx context.Context, srv server.Server, args []string) (opened bool, err error) {
 	name, err := a.pickProject(ctx, srv, args, "Проекты на сервере:")
 	if err != nil || name == "" {
-		return err
+		return false, err
 	}
 	if err := a.ops.OpenProject(ctx, srv, name); err != nil {
-		return err
+		return false, err
 	}
 	a.t.OK("Открываю «" + name + "» в VS Code, подключённом к серверу.")
-	return nil
+	return true, nil
 }
 
 func (a *app) cmdSession(ctx context.Context, args []string) error {
@@ -416,18 +439,22 @@ func (a *app) cmdStart(ctx context.Context, args []string) error {
 	}
 	a.t.Println(a.t.c(cGreen+cBold, "Claude на сервере работает") + ops.AccountSuffix(res.Account) + ".")
 	a.t.Println("  Панель Claude Code в VS Code на сервере пользуется тем же входом.")
-	return a.firstProject(ctx, srv, false)
+	_, err = a.firstProject(ctx, srv)
+	return err
 }
 
 // firstProject — последний этап: проект, в котором Claude получит первую
 // задачу. VS Code открывается в нём, а ученик узнаёт, как дать задачу.
-// fromSetup — вызов из установки: там окно VS Code ещё не открывалось, и
-// «Не сейчас» открывает его без проекта.
-func (a *app) firstProject(ctx context.Context, srv server.Server, fromSetup bool) error {
+// opened — проект открыт в VS Code; иначе (отмена, «Не сейчас», нет
+// терминала) строк «Как начать» нет.
+func (a *app) firstProject(ctx context.Context, srv server.Server) (opened bool, err error) {
 	t := a.t
+	later := func() {
+		t.Println("  Когда будешь готов: перенести проект — " + t.c(cBold, ops.Cmd("move")) + ", начать или открыть — " + t.c(cBold, ops.Cmd("start")))
+	}
 	if !t.tty {
 		t.Println("  Перенести проект с компьютера: " + ops.Cmd("move") + " <папка> --open; открыть проект на сервере: " + ops.Cmd("open") + " <проект>")
-		return nil
+		return false, nil
 	}
 	names, _ := a.ops.Projects(ctx, srv)
 	const (
@@ -444,7 +471,7 @@ func (a *app) firstProject(ctx context.Context, srv server.Server, fromSetup boo
 	t.Println()
 	idx, ok, err := t.Choose([]string{t.c(cBold, "С чего начнём?")}, opts, 0, "↑↓ — выбрать, Enter — выполнить")
 	if err != nil {
-		return err
+		return false, err
 	}
 	choice := optNot
 	if ok {
@@ -452,33 +479,27 @@ func (a *app) firstProject(ctx context.Context, srv server.Server, fromSetup boo
 	}
 	switch choice {
 	case optMove:
-		if err := a.cmdMove(ctx, []string{"--open"}); err != nil {
-			return err
-		}
+		opened, err = a.moveProject(ctx, []string{"--open"})
 	case optNew:
-		path, err := a.newProject(ctx, srv)
-		if err != nil || path == "" {
-			return err
-		}
-		if err := a.ops.OpenInVSCode(ctx, path); err != nil {
-			return err
-		}
-		t.OK("Проект заведён на сервере (" + path + ") и открыт в VS Code.")
-	case optOpen:
-		if err := a.cmdOpen(ctx, nil); err != nil {
-			return err
-		}
-	default:
-		if fromSetup {
-			if home, err := a.ops.ProjectPath(ctx, srv, ""); err == nil {
-				_ = a.ops.OpenInVSCode(ctx, strings.TrimSuffix(home, "/"))
+		var path string
+		if path, err = a.newProject(ctx, srv); err == nil && path != "" {
+			if err = a.ops.OpenInVSCode(ctx, path); err == nil {
+				opened = true
+				t.OK("Проект заведён на сервере (" + path + ") и открыт в VS Code.")
 			}
 		}
-		t.Println("  Когда будешь готов: перенести проект — " + t.c(cBold, ops.Cmd("move")) + ", начать или открыть — " + t.c(cBold, ops.Cmd("start")))
-		return nil
+	case optOpen:
+		opened, err = a.openExisting(ctx, srv, nil)
+	}
+	if err != nil {
+		return false, err
+	}
+	if !opened {
+		later()
+		return false, nil
 	}
 	a.printFirstSteps()
-	return nil
+	return true, nil
 }
 
 // newProject спрашивает имя и заводит пустой проект на сервере.

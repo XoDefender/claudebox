@@ -367,3 +367,21 @@ func TestVerdicts(t *testing.T) {
 		}
 	}
 }
+
+// К18: окно VS Code без проекта открывается в папке проектов на сервере —
+// по данным программы, без связи с сервером.
+func TestOpenServerWindow(t *testing.T) {
+	e := newTestEnv(t)
+	cfg, _ := e.ops.Store.Load()
+	cfg.Home = "/home/dev"
+	if err := e.ops.Store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ops.OpenServerWindow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	last := e.desk.codeCalls[len(e.desk.codeCalls)-1]
+	if got := strings.Join(last, " "); !strings.Contains(got, "ssh-remote+claudebox") || !strings.HasSuffix(got, "/home/dev/projects") {
+		t.Fatalf("VS Code открыт так: %q", got)
+	}
+}
