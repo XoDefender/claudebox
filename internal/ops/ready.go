@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -12,6 +13,11 @@ import (
 // verifyPrompt — короткий вопрос Claude на сервере. Ответ подтверждает разом
 // вход, подписку и страну: только он значит, что Claude работает.
 const verifyPrompt = "Ответь одним словом: готово"
+
+// verifyAnswerRe — ответ на verifyPrompt («Готово.», «готово»; на случай
+// ответа по-английски — «ready», «done»). Отказ или посторонний вывод с кодом
+// 0 ответом не считается.
+var verifyAnswerRe = regexp.MustCompile(`(?i)(готов|\bready\b|\bdone\b)`)
 
 var verifyWait = 3 * time.Minute
 
@@ -45,11 +51,15 @@ func verifyClaude(ctx context.Context, srv server.Server) error {
 if command -v timeout >/dev/null 2>&1; then timeout 170 claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1
 else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 	answer := strings.TrimSpace(out)
-	if err == nil && answer != "" {
+	if err == nil && verifyAnswerRe.MatchString(answer) {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	// Отказ без подписки — при любом коде выхода.
+	if NoSubscriptionText(answer) {
+		return noSubscription(answer)
 	}
 	detail := answer
 	if detail == "" && err != nil {
@@ -57,9 +67,6 @@ else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 	}
 	if vctx.Err() != nil {
 		return &Problem{What: fmt.Sprintf("Claude на сервере не ответил на проверочный вопрос за %d мин.", int(verifyWait.Minutes())), Do: "повтори проверку: " + Cmd("start"), Detail: detail}
-	}
-	if NoSubscriptionText(answer) {
-		return noSubscription(answer)
 	}
 	a := strings.ToLower(answer)
 	switch {

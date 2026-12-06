@@ -16,8 +16,10 @@ func TestVerifyClaude(t *testing.T) {
 		ok           bool
 		advice       string
 	}{
-		{"ответил", `[ "$1" = -p ] && echo "Готово"`, true, ""},
+		{"ответил", `[ "$1" = -p ] && echo "Готово."`, true, ""},
+		{"ответил по-английски", `echo "Ready"`, true, ""},
 		{"пустой ответ", `exit 0`, false, Cmd("check")},
+		{"посторонний вывод с кодом 0", `echo "Welcome to Claude Code"; exit 0`, false, Cmd("check")},
 		{"вход истёк", `echo "Invalid API key · Please run /login" >&2; exit 1`, false, "войди в Claude заново"},
 		{"страна закрыта", `echo "API Error: 403 forbidden: Request not allowed" ; exit 1`, false, "локацию сервера"},
 	}
@@ -42,15 +44,17 @@ func TestVerifyClaude(t *testing.T) {
 
 // Без подписки Claude Code отвечает отказом — это этап «Подписка», а не сбой.
 func TestVerifyClaudeNoSubscription(t *testing.T) {
-	for _, msg := range []string{
-		"Claude Max or Pro is required to connect to Claude Code",
-		"Claude Code requires a Claude Pro or Max subscription",
+	for _, c := range []struct{ msg, code string }{
+		{"Claude Max or Pro is required to connect to Claude Code", "1"},
+		{"Claude Code requires a Claude Pro or Max subscription", "1"},
+		// К46: отказ с кодом 0 — тоже не «готово».
+		{"Claude Max or Pro is required to connect to Claude Code", "0"},
 	} {
 		e := newTestEnv(t)
-		fakeBin(t, e.srv, "claude", `echo "`+msg+`"; exit 1`)
+		fakeBin(t, e.srv, "claude", `echo "`+c.msg+`"; exit `+c.code)
 		err := e.ops.VerifyClaude(context.Background(), e.srv)
 		if !IsNoSubscription(err) {
-			t.Fatalf("%q: ждали «нет подписки», получили %v", msg, err)
+			t.Fatalf("%q (код %s): ждали «нет подписки», получили %v", c.msg, c.code, err)
 		}
 		var p *Problem
 		errors.As(err, &p)
