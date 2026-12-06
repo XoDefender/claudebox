@@ -2,11 +2,15 @@ package ops
 
 import (
 	"context"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"claudebox/internal/server"
 )
 
 func TestFindLoginURL(t *testing.T) {
@@ -197,5 +201,92 @@ esac`)
 	}
 	if !strings.Contains(ui.text(), "вход на claude.ai выполнен") {
 		t.Fatalf("ui: %s", ui.text())
+	}
+}
+
+// К49: ученик ушёл — долго не возвращался или закрыл вкладку. Это остановка
+// этапа (StoppedError) с командой claudebox start, а не сбой.
+func TestSignInStopped(t *testing.T) {
+	e := newTestEnv(t)
+	oldPoll, oldWait := loginPoll, accountWait
+	loginPoll, accountWait = 10*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { loginPoll, accountWait = oldPoll, oldWait })
+	write(t, filepath.Join(e.srv.Home, ".claudebox", "bin", "claudebox-browser"), `#!/bin/bash
+[ "$1" = tabs ] && echo '[{"url":"https://claude.ai/login"}]'
+exit 0`)
+	os.Chmod(filepath.Join(e.srv.Home, ".claudebox", "bin", "claudebox-browser"), 0o755)
+
+	// Долго не возвращался.
+	err := e.ops.signIn(context.Background(), e.srv, &BrowserSession{URL: "http://127.0.0.1:47300/"}, &recUI{})
+	if !IsStopped(err) || !strings.Contains(err.Error(), Cmd("start")) {
+		t.Fatalf("ждали остановку с claudebox start: %v", err)
+	}
+	// Закрыл вкладку — замечено без ожидания до конца.
+	accountWait = time.Hour
+	closed := &BrowserSession{URL: "http://127.0.0.1:47300/", tunnel: &Tunnel{viewed: true, idle: time.Now().Add(-time.Hour)}}
+	done := make(chan error, 1)
+	go func() { done <- e.ops.signIn(context.Background(), e.srv, closed, &recUI{}) }()
+	select {
+	case err := <-done:
+		if !IsStopped(err) || !strings.Contains(err.Error(), "вкладка") {
+			t.Fatalf("закрытая вкладка: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("закрытая вкладка не замечена")
+	}
+	if cfg, _ := e.ops.Store.Load(); cfg.ClaudeAccount {
+		t.Fatal("аккаунт запомнен без входа")
+	}
+}
+
+// Туннель замечает вкладку: соединение просмотра (WebSocket) открыто —
+// вкладка есть; закрыто — вкладки нет.
+func TestTunnelNoticesClosedTab(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(io.Discard, c)
+		}
+	}()
+	tun, err := OpenTunnel(context.Background(), &server.Local{}, ln.Addr().String(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tun.Close()
+	addr := strings.TrimSuffix(strings.TrimPrefix(tun.URL(), "http://"), "/")
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for i := 0; i < 200 && !cond(); i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !cond() {
+			t.Fatal(what)
+		}
+	}
+	// Загрузка страницы — ещё не просмотр.
+	page, _ := net.Dial("tcp", addr)
+	page.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
+	page.Close()
+	view, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.Write([]byte("GET /websockify HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"))
+	waitFor("просмотр не замечен", func() bool { tun.mu.Lock(); defer tun.mu.Unlock(); return tun.views == 1 })
+	if tun.Closed(0) {
+		t.Fatal("открытая вкладка сочтена закрытой")
+	}
+	view.Close()
+	waitFor("закрытая вкладка не замечена", func() bool { return tun.Closed(0) })
+	if tun.Closed(time.Hour) {
+		t.Fatal("обновлённая вкладка сочтена закрытой")
 	}
 }

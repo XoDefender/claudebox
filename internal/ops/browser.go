@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -20,10 +21,17 @@ const BrowserPort = 47300
 const localBrowserPort = 47300
 
 // Tunnel — туннель SSH с порта на петле компьютера к порту на петле сервера.
+// Он же замечает, открыта ли вкладка: пока вкладка с браузером сервера
+// открыта, через туннель идёт постоянное соединение просмотра (WebSocket).
 type Tunnel struct {
 	ln     net.Listener
 	wg     sync.WaitGroup
 	cancel context.CancelFunc
+
+	mu     sync.Mutex
+	views  int       // открытые соединения просмотра
+	viewed bool      // вкладка хоть раз подключалась
+	idle   time.Time // с какого момента соединений просмотра нет
 }
 
 // OpenTunnel открывает туннель к remote (адрес на стороне сервера).
@@ -45,17 +53,56 @@ func OpenTunnel(ctx context.Context, srv server.Server, remote string, preferPor
 			if err != nil {
 				return
 			}
-			go func() {
-				rc, err := srv.Dial(tctx, remote)
-				if err != nil {
-					c.Close()
-					return
-				}
-				pipe(c, rc)
-			}()
+			go t.forward(tctx, srv, remote, c)
 		}
 	}()
 	return t, nil
+}
+
+// forward ведёт одно соединение вкладки к серверу. Начало запроса смотрится,
+// чтобы отличить соединение просмотра (WebSocket) от загрузки страницы.
+func (t *Tunnel) forward(ctx context.Context, srv server.Server, remote string, c net.Conn) {
+	head := make([]byte, 4096)
+	n, err := c.Read(head)
+	if err != nil {
+		c.Close()
+		return
+	}
+	rc, err := srv.Dial(ctx, remote)
+	if err != nil {
+		c.Close()
+		return
+	}
+	if _, err := rc.Write(head[:n]); err != nil {
+		c.Close()
+		rc.Close()
+		return
+	}
+	if view := bytes.Contains(bytes.ToLower(head[:n]), []byte("upgrade: websocket")); view {
+		t.viewing(+1)
+		defer t.viewing(-1)
+	}
+	pipe(c, rc)
+}
+
+func (t *Tunnel) viewing(d int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.views += d
+	if d > 0 {
+		t.viewed = true
+	}
+	if t.views == 0 {
+		t.idle = time.Now()
+	}
+}
+
+// Closed — вкладка была открыта, а теперь закрыта не меньше чем after (за
+// это время вкладка, которую просто обновили, подключается снова).
+func (t *Tunnel) Closed(after time.Duration) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.viewed && t.views == 0 && time.Since(t.idle) >= after
 }
 
 func pipe(a, b net.Conn) {
@@ -113,6 +160,15 @@ func browserProblem(out string, err error) error {
 		return &Problem{What: "Пользователь dev на сервере не может запускать Docker", Do: "запусти " + Cmd("setup") + " ещё раз", Detail: detail}
 	}
 	return &Problem{What: "Браузер на сервере не запустился", Do: "повтори; если не выйдет — " + Cmd("check") + " покажет, что не так", Detail: detail}
+}
+
+// tabClosedAfter — сколько вкладка с браузером сервера может быть закрыта,
+// прежде чем программа решит, что ученик ушёл.
+var tabClosedAfter = 90 * time.Second
+
+// TabClosed — ученик закрыл вкладку с браузером сервера.
+func (b *BrowserSession) TabClosed() bool {
+	return b.tunnel != nil && b.tunnel.Closed(tabClosedAfter)
 }
 
 // Close закрывает туннель и останавливает браузер на сервере — его процессы

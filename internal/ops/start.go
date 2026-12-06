@@ -126,13 +126,18 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI) (*Start
 				return nil, ctx.Err()
 			case IsNoSubscription(err):
 				needSub = true
-			case interrupted:
-				// Прерван: аккаунт или вход — с чего продолжать в следующий раз.
+			case interrupted, IsStopped(err):
+				// Прерван (Ctrl+C) или ученик ушёл (закрыл вкладку, долго не
+				// возвращался) — не ошибка: аккаунт или вход, с чего продолжать.
+				if !interrupted {
+					ui.Warn(err.Error())
+				}
 				if cfg, _ := o.Store.Load(); !cfg.ClaudeAccount {
 					res.Missing = MissingAccount
 					return res, nil
 				}
-				if ui.Confirm("Во вкладке написано, что нужна подписка Pro или Max?") {
+				// Ctrl+C мог нажать тот, кто увидел во вкладке «нужна подписка».
+				if interrupted && ui.Confirm("Во вкладке написано, что нужна подписка Pro или Max?") {
 					needSub = true
 					break
 				}

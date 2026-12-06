@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -266,6 +267,35 @@ func TestStartRemembersNoSubscription(t *testing.T) {
 	}
 }
 
+// К49: ученик ушёл (закрыл вкладку, долго не возвращался) — как Ctrl+C: не
+// ошибка, а итог «чего не хватает»; следующий запуск продолжит с того же этапа.
+func TestStartStoppedByStudent(t *testing.T) {
+	for _, account := range []bool{false, true} {
+		e := newStartEnv(t, "max")
+		e.ops.loginFlow = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
+			if account {
+				e.ops.rememberAccount()
+			}
+			return nil, &StoppedError{&Problem{What: "Вход на claude.ai не завершён: вкладка с браузером сервера закрыта", Do: "продолжить: " + Cmd("start")}}
+		}
+		ui := startTestUI{recUI: &recUI{confirm: true}}
+		res, err := e.ops.Start(context.Background(), e.srv, ui)
+		want := MissingAccount
+		if account {
+			want = MissingLogin
+		}
+		if err != nil || res.Missing != want {
+			t.Fatalf("аккаунт=%v: res=%+v err=%v", account, res, err)
+		}
+		if strings.Contains(ui.text(), "нужна подписка") {
+			t.Fatal("ушедшему ученику задан вопрос о подписке")
+		}
+		if !strings.Contains(ui.text(), "вкладка") {
+			t.Fatalf("причина не сказана: %s", ui.text())
+		}
+	}
+}
+
 // К15, К48: этап остановился ошибкой — итог всё равно говорит, чего не
 // хватает (по ошибке, статусу и запомненному аккаунту), и запоминается.
 func TestStartMissingAfterStop(t *testing.T) {
@@ -276,7 +306,7 @@ func TestStartMissingAfterStop(t *testing.T) {
 		err     error // чем кончился вход
 		want    Missing
 	}{
-		{"ожидание аккаунта истекло", false, false, &Problem{What: "Вход на claude.ai не завершён за 30 минут"}, MissingAccount},
+		{"сбой до входа на claude.ai", false, false, &Problem{What: "Не удалось открыть страницу в браузере сервера"}, MissingAccount},
 		{"вход Claude Code не подтвердился", true, false, &Problem{What: "Claude Code не подтвердил вход"}, MissingLogin},
 		{"Claude не пускает адрес", false, false, &RegionBlockedError{&Problem{What: "страна закрыта"}}, MissingRegion},
 	}

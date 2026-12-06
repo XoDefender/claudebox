@@ -272,6 +272,18 @@ func IsRegionBlocked(err error) bool {
 	return errors.As(err, &e)
 }
 
+// StoppedError — ученик не довёл этап: закрыл вкладку или долго не
+// возвращался. Не сбой: claudebox start продолжит с этого этапа.
+type StoppedError struct{ *Problem }
+
+func (e *StoppedError) Unwrap() error { return e.Problem }
+
+// IsStopped — этап остановлен, потому что ученик ушёл.
+func IsStopped(err error) bool {
+	var e *StoppedError
+	return errors.As(err, &e)
+}
+
 // IsNoSubscription — остановка из-за того, что у аккаунта нет подписки.
 func IsNoSubscription(err error) bool {
 	var e *NoSubscriptionError
@@ -390,7 +402,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	}
 	ui.Note("Во вкладке открылась страница подтверждения входа Claude Code — подтверди его (кнопка «Authorize»). Дальше всё произойдёт само. Если там написано, что нужна подписка Pro или Max, — нажми Ctrl+C: продолжишь после оплаты.")
 
-	cb, err := waitCallback(ctx, srv, ui)
+	cb, err := waitCallback(ctx, srv, b, ui)
 	if err != nil {
 		return nil, err
 	}
@@ -448,11 +460,11 @@ func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
 // Cloudflare, прежде чем ученик получит совет.
 var challengeWarnAfter = 30 * time.Second
 
-func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, error) {
+func waitCallback(ctx context.Context, srv server.Server, b *BrowserSession, ui UI) (Callback, error) {
 	var cb Callback
 	refused := ""
 	polls := 0
-	ok, err := waitTabs(ctx, srv, ui, loginUserWait, func(tabs []byte) (found bool) {
+	err := waitTabs(ctx, srv, b, ui, "Вход Claude Code", loginUserWait, func(tabs []byte) (found bool) {
 		if cb, found = FindCallback(tabs); found {
 			return true
 		}
@@ -472,12 +484,6 @@ func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, erro
 	if refused != "" {
 		return Callback{}, noSubscription(refused)
 	}
-	if !ok {
-		return Callback{}, &Problem{
-			What: fmt.Sprintf("Вход в Claude не завершён за %d минут", int(loginUserWait.Minutes())),
-			Do:   "войти можно позже: " + Cmd("login"),
-		}
-	}
 	return cb, nil
 }
 
@@ -491,15 +497,8 @@ func (o *Ops) signIn(ctx context.Context, srv server.Server, b *BrowserSession, 
 	}
 	o.openTab(b, ui)
 	ui.Note("Во вкладке " + b.URL + " открыт браузер сервера со страницей claude.ai. Войди в свой аккаунт Claude или зарегистрируйся — программа заметит это сама. Ctrl+C — прервать.")
-	ok, err := waitTabs(ctx, srv, ui, accountWait, SignedInTab)
-	if err != nil {
+	if err := waitTabs(ctx, srv, b, ui, "Вход на claude.ai", accountWait, SignedInTab); err != nil {
 		return err
-	}
-	if !ok {
-		return &Problem{
-			What: fmt.Sprintf("Вход на claude.ai не завершён за %d минут", int(accountWait.Minutes())),
-			Do:   "продолжить можно позже: " + Cmd("login"),
-		}
 	}
 	o.rememberAccount()
 	ui.Info("Аккаунт Claude: вход на claude.ai выполнен")
@@ -530,17 +529,24 @@ func (o *Ops) openTab(b *BrowserSession, ui UI) {
 	}
 }
 
-// waitTabs опрашивает вкладки браузера сервера, пока found их не узнает или
-// не выйдет время (ok=false). Если claude.ai долго стоит на проверке
-// Cloudflare, ученик получает совет.
-func waitTabs(ctx context.Context, srv server.Server, ui UI, wait time.Duration, found func(tabs []byte) bool) (ok bool, err error) {
+// waitTabs опрашивает вкладки браузера сервера, пока found их не узнает.
+// Ученик закрыл вкладку или не вернулся за wait — StoppedError: этап stage
+// («Вход на claude.ai») не завершён, claudebox start продолжит с него. Если
+// claude.ai долго стоит на проверке Cloudflare, ученик получает совет.
+func waitTabs(ctx context.Context, srv server.Server, b *BrowserSession, ui UI, stage string, wait time.Duration, found func(tabs []byte) bool) error {
 	deadline := time.Now().Add(wait)
 	var challengeSince time.Time
 	warned := false
-	for time.Now().Before(deadline) {
+	for {
 		out, _ := server.Output(ctx, srv, browserHelper+` tabs 2>/dev/null || true`)
 		if found([]byte(out)) {
-			return true, nil
+			return nil
+		}
+		switch {
+		case b != nil && b.TabClosed():
+			return &StoppedError{&Problem{What: stage + " не завершён: вкладка с браузером сервера закрыта", Do: "продолжить: " + Cmd("start")}}
+		case !time.Now().Before(deadline):
+			return &StoppedError{&Problem{What: fmt.Sprintf("%s не завершён за %d мин.", stage, int(wait.Minutes())), Do: "продолжить: " + Cmd("start")}}
 		}
 		switch {
 		case !ChallengeTab([]byte(out)):
@@ -552,10 +558,9 @@ func waitTabs(ctx context.Context, srv server.Server, ui UI, wait time.Duration,
 			ui.Warn("claude.ai показывает этому серверу проверку «вы не робот». Пройди её во вкладке; если она не проходит или повторяется — Claude не пускает адрес этого сервера: выбери другую локацию или провайдера.")
 		}
 		if err := sleepCtx(ctx, loginPoll); err != nil {
-			return false, err
+			return err
 		}
 	}
-	return false, nil
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
