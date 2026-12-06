@@ -162,3 +162,23 @@ func TestStartInterrupted(t *testing.T) {
 		t.Fatalf("вкладка просит подписку: res=%+v err=%v страниц=%v", res, err, e.pages)
 	}
 }
+
+// К44, К15: в установке без подписки этап заканчивается сразу — без страницы
+// оплаты и без ожидания, с «осталась подписка».
+func TestSetupStageWithoutSubscription(t *testing.T) {
+	e := newStartEnv(t, "free")
+	ui := setupStartUI{&recUI{}}
+	res, err := e.ops.start(context.Background(), e.srv, ui, false)
+	if err != nil || res.Ready || res.Missing != MissingSubscription {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if len(e.pages) != 0 {
+		t.Fatalf("в установке открылась страница оплаты: %v", e.pages)
+	}
+	// Подписка уже была — установка доходит до работающего Claude сама.
+	e = newStartEnv(t, "max")
+	res, err = e.ops.start(context.Background(), e.srv, setupStartUI{&recUI{}}, false)
+	if err != nil || !res.Ready {
+		t.Fatalf("с подпиской: res=%+v err=%v", res, err)
+	}
+}

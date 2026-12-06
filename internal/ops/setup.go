@@ -40,7 +40,8 @@ type SetupResult struct {
 	Addr     string
 	Account  string // аккаунт Claude, если вход есть
 	LoggedIn bool
-	Ready    bool // Claude на сервере ответил на проверочный вопрос
+	Ready    bool    // Claude на сервере ответил на проверочный вопрос
+	Missing  Missing // чего не хватает, если не Ready
 	LogPath  string
 }
 
@@ -209,47 +210,33 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	ui.Step(4, total, SetupSteps[3])
 	o.setupClaudeConfig(ctx, conn, &cfg, ui)
 
-	// --- 5. Вход в Claude -----------------------------------------------------
+	// --- 5. Аккаунт Claude ---------------------------------------------------
+	// Те же этапы, что у claudebox start, но без ожидания оплаты: установка в
+	// подписку не упирается. Подписка уже есть — Claude заработает сразу.
 	ui.Step(5, total, SetupSteps[4])
-	st := o.authState(ctx, conn)
-	if st.LoggedIn {
-		res.LoggedIn, res.Account = true, st.Email
-		ui.Info("Claude на сервере уже вошёл" + AccountSuffix(st.Email) + " — повторный вход не нужен")
-	} else {
-		lctx, cancel := ui.Interruptible(ctx)
-		lr, err := o.Login(lctx, conn, ui)
-		cancel()
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			var p *Problem
-			if lctx.Err() != nil {
-				ui.Warn("Вход в Claude прерван")
-			} else if errors.As(err, &p) {
-				ui.Warn(p.Error())
-			} else {
-				ui.Warn("Вход в Claude не завершён: " + err.Error())
-			}
-			ui.Warn("Остальная установка продолжается. Войти можно позже: " + Cmd("login"))
-		} else {
-			res.LoggedIn, res.Account = true, lr.Email
-			ui.Info("Claude Code на сервере вошёл" + AccountSuffix(lr.Email))
+	sr, err := o.start(ctx, conn, setupStartUI{ui}, false)
+	switch {
+	case err == nil:
+		res.Ready, res.Missing, res.Account = sr.Ready, sr.Missing, sr.Account
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	default:
+		ui.Warn(err.Error())
+		res.Missing = MissingLogin
+	}
+	if st := o.authState(ctx, conn); st.LoggedIn {
+		res.LoggedIn = true
+		if res.Account == "" {
+			res.Account = st.Email
+		}
+		if !res.Ready && res.Missing == MissingLogin {
+			res.Missing = MissingCheck
 		}
 	}
-	if res.LoggedIn {
-		// «Готово» — только после ответа Claude: он подтверждает вход,
-		// подписку и страну разом.
-		ui.Note("Проверяю, что Claude на сервере отвечает…")
-		if err := o.VerifyClaude(ctx, conn); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			ui.Warn(err.Error())
-		} else {
-			res.Ready = true
-			ui.Info("Claude на сервере отвечает")
-		}
+	if res.Ready {
+		ui.Info("Claude на сервере отвечает" + AccountSuffix(res.Account))
+	} else {
+		ui.Note("Остальная установка продолжается.")
 	}
 
 	// --- 6. VS Code -----------------------------------------------------------

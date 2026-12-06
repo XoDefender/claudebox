@@ -17,6 +17,7 @@ const (
 	MissingAccount      Missing = "account"      // аккаунта Claude ещё нет
 	MissingSubscription Missing = "subscription" // нет подписки Pro или Max
 	MissingLogin        Missing = "login"        // вход Claude Code не завершён
+	MissingCheck        Missing = "check"        // Claude Code вошёл, но не ответил
 )
 
 // StartUI — что нужно этапам начала работы от вызывающего.
@@ -48,6 +49,12 @@ const startRounds = 3
 // каждом запуске — по статусу Claude Code и запомненному аккаунту, — так
 // что прерванный этап продолжается с того же места.
 func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartResult, error) {
+	return o.start(ctx, srv, ui, true)
+}
+
+// start — этапы начала работы. offer=false (установка): без подписки этап
+// заканчивается сразу, страница оплаты не открывается и ответа не ждут.
+func (o *Ops) start(ctx context.Context, srv server.Server, ui StartUI, offer bool) (*StartResult, error) {
 	res := &StartResult{}
 	for round := 0; round < startRounds; round++ {
 		st := o.authState(ctx, srv)
@@ -113,6 +120,10 @@ func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartR
 
 		// Подписка: страница оформления в браузере сервера, оплата — из той
 		// же страны, что регистрация и работа.
+		if !offer {
+			res.Missing = MissingSubscription
+			return res, nil
+		}
 		paid, err := o.offerSubscription(ctx, srv, ui)
 		if err != nil {
 			return nil, err
@@ -131,6 +142,11 @@ func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartR
 		NoSubscription: true,
 	}
 }
+
+// setupStartUI — этапы начала работы внутри установки: оплату не ждут.
+type setupStartUI struct{ SetupUI }
+
+func (setupStartUI) ConfirmPaid(string) bool { return false }
 
 // offerSubscription открывает страницу подписки claude.ai в браузере сервера
 // и вкладку на компьютере, затем ждёт, пока ученик скажет, что оформил её.

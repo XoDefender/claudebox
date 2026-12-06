@@ -117,13 +117,9 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 		t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + ops.HostOf(res.Addr) + " — рабочее место с Claude Code; Claude отвечает" + ops.AccountSuffix(res.Account) + ".")
 		t.Println("  Панель Claude Code в VS Code на сервере пользуется тем же входом.")
 	} else {
-		t.Println(t.c(cYell+cBold, "Сервер "+ops.HostOf(res.Addr)+" готов, но Claude на нём ещё не работает."))
-		if res.LoggedIn {
-			t.Println("  Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше.")
-		} else {
-			t.Println("  Claude Code ещё не вошёл в аккаунт.")
-		}
-		t.Println("  Войти: " + t.c(cBold, ops.Cmd("login")))
+		// Сервер готов и без подписки — не хватает одного, и одна команда.
+		t.Println(t.c(cGreen+cBold, "Сервер "+ops.HostOf(res.Addr)+" готов."))
+		a.printMissing(res.Missing)
 	}
 	t.Println("  Меню: " + t.c(cBold, ops.Cmd("")) + " — перенести проект, открыть проект, долгая задача, браузер на сервере, проверка.")
 	t.Println(t.c(cDim, "  Журнал установки: "+res.LogPath))
@@ -421,6 +417,9 @@ func (a *app) printMissing(m ops.Missing) {
 	case ops.MissingSubscription:
 		t.Println(t.c(cYell+cBold, "Осталось одно: подписка Claude Pro или Max."))
 		t.Println("  Оформи её, когда будешь готов, затем: " + start)
+	case ops.MissingCheck:
+		t.Println(t.c(cYell+cBold, "Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше."))
+		t.Println("  Повторить: " + start)
 	default:
 		t.Println(t.c(cYell+cBold, "Вход Claude Code не завершён."))
 		t.Println("  Продолжить: " + start)
