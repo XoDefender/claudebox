@@ -36,6 +36,9 @@ else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 	if vctx.Err() != nil {
 		return &Problem{What: "Claude на сервере не ответил на проверочный вопрос за " + verifyWait.String(), Do: "повтори проверку: " + Cmd("login"), Detail: detail}
 	}
+	if NoSubscriptionText(answer) {
+		return noSubscription(answer)
+	}
 	return &Problem{What: "Claude на сервере не ответил на проверочный вопрос", Do: verifyAdvice(answer), Detail: detail}
 }
 
@@ -44,7 +47,7 @@ func verifyAdvice(answer string) string {
 	a := strings.ToLower(answer)
 	switch {
 	case containsAny(a, "subscription", "upgrade", "credit balance", "billing", "plan "):
-		return "нужна подписка Claude Pro или Max; оформи её и войди заново: " + Cmd("login")
+		return "нужна подписка Claude Pro или Max; оформи её и продолжи: " + Cmd("start")
 	case containsAny(a, "/login", "not logged in", "log in", "login", "oauth", "api key", "authentication", "401", "unauthorized"):
 		return "войди в Claude заново: " + Cmd("login")
 	case containsAny(a, "not available", "unsupported", "region", "country", "403", "forbidden"):

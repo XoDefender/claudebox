@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -140,6 +141,9 @@ type Callback struct {
 	Code  string
 	State string
 	Local bool // перенаправление на localhost: код отдаётся Claude Code запросом на сервере
+	// NoSubscription — вместо кода Claude Code сказал, что нужна подписка
+	// (текст из окна входа).
+	NoSubscription string
 }
 
 // codePageHosts — где Anthropic показывает код входа Claude Code.
@@ -224,9 +228,46 @@ type AuthState struct {
 	Version   string
 	LoggedIn  bool
 	Email     string
+	// Plan — подписка аккаунта из статуса Claude Code (subscriptionType):
+	// pro, max, team, enterprise, free; "" — статус её не назвал.
+	Plan string
 }
 
-var emailRe = regexp.MustCompile(`"email(?:Address)?"\s*:\s*"([^"]+)"`)
+// Free — Claude Code вошёл в аккаунт без подписки.
+func (s AuthState) Free() bool {
+	switch s.Plan {
+	case "", "pro", "max", "team", "enterprise":
+		return false
+	}
+	return s.LoggedIn
+}
+
+var (
+	emailRe = regexp.MustCompile(`"email(?:Address)?"\s*:\s*"([^"]+)"`)
+	planRe  = regexp.MustCompile(`"subscriptionType"\s*:\s*"([^"]*)"`)
+	// noSubscriptionRe — Claude Code говорит, что без подписки Pro или Max он
+	// не работает («Claude Max or Pro is required to connect to Claude Code»).
+	noSubscriptionRe = regexp.MustCompile(`(?i)(max or pro is required|pro or max is required|requires? an? (claude )?(pro|max)|(pro|max) (plan |subscription )?(is )?required|subscription (is )?required|upgrade (to|your) (claude )?(pro|max|plan))`)
+)
+
+// NoSubscriptionText — в тексте Claude Code сказано, что нужна подписка.
+func NoSubscriptionText(s string) bool { return noSubscriptionRe.MatchString(s) }
+
+// IsNoSubscription — остановка из-за того, что у аккаунта нет подписки.
+func IsNoSubscription(err error) bool {
+	var p *Problem
+	return errors.As(err, &p) && p.NoSubscription
+}
+
+// noSubscription — остановка «нет подписки».
+func noSubscription(detail string) *Problem {
+	return &Problem{
+		What:           "У аккаунта Claude нет подписки Pro или Max — без неё Claude Code не работает",
+		Do:             "оформи подписку и продолжи: " + Cmd("start"),
+		Detail:         strings.TrimSpace(detail),
+		NoSubscription: true,
+	}
+}
 
 // ParseAuth разбирает факты о входе.
 func ParseAuth(f map[string]string) AuthState {
@@ -248,6 +289,9 @@ func ParseAuth(f map[string]string) AuthState {
 		st.Email = m[1]
 	} else if st.LoggedIn {
 		st.Email = f["account_email"]
+	}
+	if m := planRe.FindStringSubmatch(status); m != nil {
+		st.Plan = strings.ToLower(m[1])
 	}
 	return st
 }
@@ -313,11 +357,14 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(loginURL))); err != nil {
 		return nil, problem("Не удалось открыть страницу входа в браузере сервера", "повтори: "+Cmd("login"), err)
 	}
-	ui.Note("Во вкладке открылась страница подтверждения входа Claude Code — подтверди его (кнопка «Authorize»). Дальше всё произойдёт само. Ctrl+C — прервать вход.")
+	ui.Note("Во вкладке открылась страница подтверждения входа Claude Code — подтверди его (кнопка «Authorize»). Дальше всё произойдёт само. Если там написано, что нужна подписка Pro или Max, — нажми Ctrl+C: продолжишь после оплаты.")
 
 	cb, err := waitCallback(ctx, srv, ui)
 	if err != nil {
 		return nil, err
+	}
+	if cb.NoSubscription != "" {
+		return nil, noSubscription(cb.NoSubscription)
 	}
 	if cb.Local {
 		_, err = server.Output(ctx, srv, `curl -sS --max-time 20 `+server.Quote(cb.URL)+` >/dev/null`)
@@ -336,6 +383,9 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	for time.Now().Before(deadline) {
 		if st := o.authState(ctx, srv); st.LoggedIn {
 			return &LoginResult{Email: st.Email}, nil
+		}
+		if pane, _ := server.Output(ctx, srv, loginTmux+` capture-pane -p -J -t login 2>/dev/null || true`); NoSubscriptionText(pane) {
+			return nil, noSubscription(pane)
 		}
 		if err := sleepCtx(ctx, loginPoll); err != nil {
 			return nil, err
@@ -372,9 +422,20 @@ var challengeWarnAfter = 30 * time.Second
 
 func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, error) {
 	var cb Callback
+	polls := 0
 	ok, err := waitTabs(ctx, srv, ui, loginUserWait, func(tabs []byte) (found bool) {
-		cb, found = FindCallback(tabs)
-		return found
+		if cb, found = FindCallback(tabs); found {
+			return true
+		}
+		// Изредка — окно входа Claude Code: без подписки он может отказать
+		// сам, не дождавшись кода.
+		if polls++; polls%5 == 0 {
+			if pane, _ := server.Output(ctx, srv, loginTmux+` capture-pane -p -J -t login 2>/dev/null || true`); NoSubscriptionText(pane) {
+				cb = Callback{NoSubscription: pane}
+				return true
+			}
+		}
+		return false
 	})
 	if err != nil {
 		return Callback{}, err

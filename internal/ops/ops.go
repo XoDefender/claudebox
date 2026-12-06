@@ -45,6 +45,11 @@ type Ops struct {
 	// Connect — подключение к настроенному серверу как dev. По умолчанию —
 	// SSH по ключу claudebox с проверкой запомненного отпечатка.
 	Connect func(ctx context.Context) (server.Server, error)
+	// login — вход в Claude через браузер сервера (Login); showPage —
+	// страница в браузере сервера и вкладка на компьютере (closePage её
+	// закрывает). Подменяются в тестах этапов claudebox start.
+	login    func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error)
+	showPage func(ctx context.Context, srv server.Server, ui UI, page string) (closePage func(), err error)
 }
 
 // DefaultEnv — окружение настоящего компьютера.
@@ -81,6 +86,8 @@ func claudeDir(home string) string {
 func New(env Env) *Ops {
 	o := &Ops{Env: env}
 	o.Connect = o.connectSSH
+	o.login = o.Login
+	o.showPage = o.showInServerBrowser
 	return o
 }
 
@@ -89,6 +96,9 @@ type Problem struct {
 	What   string
 	Do     string
 	Detail string
+	// NoSubscription — причина в том, что у аккаунта Claude нет подписки Pro
+	// или Max: этап «Подписка» claudebox start.
+	NoSubscription bool
 }
 
 func (p *Problem) Error() string {

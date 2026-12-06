@@ -379,6 +379,54 @@ func (a *app) cmdLogin(ctx context.Context, args []string) error {
 	return nil
 }
 
+// startUI — этапы начала работы: вопросы и прерывание Ctrl+C.
+type startUI struct{ setupUI }
+
+func (u startUI) ConfirmPaid(q string) bool {
+	if !u.a.t.tty {
+		return false
+	}
+	return u.a.t.Confirm(q, true)
+}
+
+func (a *app) cmdStart(ctx context.Context, args []string) error {
+	srv, err := a.ops.Connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer srv.Close()
+	res, err := a.ops.Start(ctx, srv, startUI{setupUI{uiAdapter{a}}})
+	if err != nil {
+		return err
+	}
+	a.t.Println()
+	if !res.Ready {
+		a.printMissing(res.Missing)
+		return nil
+	}
+	a.t.Println(a.t.c(cGreen+cBold, "Claude на сервере работает") + ops.AccountSuffix(res.Account) + ".")
+	a.t.Println("  Панель Claude Code в VS Code на сервере пользуется тем же входом.")
+	a.t.Println("  Перенести проект с компьютера: " + a.t.c(cBold, ops.Cmd("move")) + "; открыть проект на сервере: " + a.t.c(cBold, ops.Cmd("open")))
+	return nil
+}
+
+// printMissing — чего не хватает, чтобы Claude заработал, и одна команда.
+func (a *app) printMissing(m ops.Missing) {
+	t := a.t
+	start := t.c(cBold, ops.Cmd("start"))
+	switch m {
+	case ops.MissingAccount:
+		t.Println(t.c(cYell+cBold, "Аккаунт Claude ещё не создан."))
+		t.Println("  Создай его на claude.ai и оформи подписку Claude Pro или Max, затем: " + start)
+	case ops.MissingSubscription:
+		t.Println(t.c(cYell+cBold, "Осталось одно: подписка Claude Pro или Max."))
+		t.Println("  Оформи её, когда будешь готов, затем: " + start)
+	default:
+		t.Println(t.c(cYell+cBold, "Вход Claude Code не завершён."))
+		t.Println("  Продолжить: " + start)
+	}
+}
+
 func (a *app) cmdSync(ctx context.Context, args []string) error {
 	srv, err := a.ops.Connect(ctx)
 	if err != nil {
