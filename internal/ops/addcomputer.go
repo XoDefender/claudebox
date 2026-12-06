@@ -45,7 +45,7 @@ func ComputerKey(line string) (string, error) {
 		if errors.Is(err, sshkeys.ErrNotPublicKey) {
 			return "", &Problem{
 				What: "Это не строка с ключом компьютера",
-				Do:   "скопируй строку, которую показал claudebox setup на новом компьютере, — она начинается с ssh-ed25519",
+				Do:   "скопируй команду claudebox add-computer '…', которую показал новый компьютер, целиком (или строку ключа, которая начинается с ssh-ed25519)",
 			}
 		}
 		return "", &Problem{What: capitalize(err.Error())}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -49,13 +48,13 @@ auth)
 	esac ;;
 -p) case "$(cat "$S" 2>/dev/null)" in max|pro) echo "Готово" ;; *) echo "Claude Max or Pro is required to connect to Claude Code"; exit 1 ;; esac ;;
 esac`)
-	e.ops.login = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
+	e.ops.loginFlow = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
 		e.logins++
 		e.ops.rememberAccount()
 		e.setLoggedIn(t, e.plan)
 		return &LoginResult{Email: "me@example.com"}, nil
 	}
-	e.ops.showPage = func(ctx context.Context, srv server.Server, ui UI, page string) (func(), error) {
+	e.ops.openServerPage = func(ctx context.Context, srv server.Server, ui UI, page string) (func(), error) {
 		e.pages = append(e.pages, page)
 		return func() {}, nil
 	}
@@ -120,7 +119,7 @@ func TestStartPaysAndContinues(t *testing.T) {
 // Вход Claude Code сам отказал без подписки — тот же этап «Подписка».
 func TestStartLoginRefusedWithoutSubscription(t *testing.T) {
 	e := newStartEnv(t, "free")
-	e.ops.login = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
+	e.ops.loginFlow = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
 		e.logins++
 		e.ops.rememberAccount()
 		return nil, noSubscription("Claude Max or Pro is required to connect to Claude Code")
@@ -134,7 +133,7 @@ func TestStartLoginRefusedWithoutSubscription(t *testing.T) {
 // К49: прерванный этап — не ошибка; следующий запуск знает, с чего начать.
 func TestStartInterrupted(t *testing.T) {
 	blocking := func(e *startEnv, account bool) {
-		e.ops.login = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
+		e.ops.loginFlow = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
 			if account {
 				e.ops.rememberAccount()
 			}
@@ -169,8 +168,7 @@ func TestStartInterrupted(t *testing.T) {
 // оплаты и без ожидания, с «осталась подписка».
 func TestSetupStageWithoutSubscription(t *testing.T) {
 	e := newStartEnv(t, "free")
-	ui := setupStartUI{&recUI{}}
-	res, err := e.ops.start(context.Background(), e.srv, ui, false)
+	res, err := e.ops.Start(context.Background(), e.srv, &recUI{})
 	if err != nil || res.Ready || res.Missing != MissingSubscription {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
@@ -179,7 +177,7 @@ func TestSetupStageWithoutSubscription(t *testing.T) {
 	}
 	// Подписка уже была — установка доходит до работающего Claude сама.
 	e = newStartEnv(t, "max")
-	res, err = e.ops.start(context.Background(), e.srv, setupStartUI{&recUI{}}, false)
+	res, err = e.ops.Start(context.Background(), e.srv, &recUI{})
 	if err != nil || !res.Ready {
 		t.Fatalf("с подпиской: res=%+v err=%v", res, err)
 	}
@@ -190,26 +188,26 @@ func TestSetupStageWithoutSubscription(t *testing.T) {
 func TestNewProject(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	path, err := e.ops.NewProject(ctx, e.srv, " my-site ")
-	if err != nil || path != e.srv.Home+"/projects/my-site" {
-		t.Fatalf("path=%q err=%v", path, err)
+	path, taken, err := e.ops.NewProject(ctx, e.srv, " my-site ")
+	if err != nil || taken || path != e.srv.Home+"/projects/my-site" {
+		t.Fatalf("path=%q taken=%v err=%v", path, taken, err)
 	}
 	if !exists(filepath.Join(path, ".git")) {
 		t.Fatal("в новом проекте нет git")
 	}
 	write(t, filepath.Join(path, "index.html"), "моё")
-	if _, err := e.ops.NewProject(ctx, e.srv, "my-site"); err == nil || !strings.Contains(err.Error(), "уже есть") {
-		t.Fatalf("занятое имя: %v", err)
+	if _, taken, err := e.ops.NewProject(ctx, e.srv, "my-site"); err != nil || !taken {
+		t.Fatalf("занятое имя: taken=%v err=%v", taken, err)
 	}
 	if read(t, filepath.Join(path, "index.html")) != "моё" {
 		t.Fatal("существующий проект тронут")
 	}
 	for _, bad := range []string{"", ".hidden", "a/b", `a\b`, "x\ny"} {
-		if _, err := e.ops.NewProject(ctx, e.srv, bad); err == nil {
+		if _, _, err := e.ops.NewProject(ctx, e.srv, bad); err == nil {
 			t.Errorf("имя %q принято", bad)
 		}
 	}
-	if _, err := e.ops.NewProject(ctx, e.srv, "сайт визитка"); err != nil {
+	if _, _, err := e.ops.NewProject(ctx, e.srv, "сайт визитка"); err != nil {
 		t.Fatalf("имя с пробелом и кириллицей: %v", err)
 	}
 }
@@ -246,7 +244,7 @@ func TestMissingForHeader(t *testing.T) {
 // заработал.
 func TestStartRemembersNoSubscription(t *testing.T) {
 	e := newStartEnv(t, "free")
-	if _, err := e.ops.start(context.Background(), e.srv, setupStartUI{&recUI{}}, false); err != nil {
+	if _, err := e.ops.Start(context.Background(), e.srv, &recUI{}); err != nil {
 		t.Fatal(err)
 	}
 	if cfg, _ := e.ops.Store.Load(); !cfg.NoSubscription {

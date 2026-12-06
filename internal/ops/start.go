@@ -2,8 +2,8 @@ package ops
 
 import (
 	"context"
-	"net/url"
 
+	"claudebox/internal/config"
 	"claudebox/internal/server"
 )
 
@@ -28,8 +28,13 @@ type StartUI interface {
 	Interruptible(ctx context.Context) (context.Context, context.CancelFunc)
 	// Confirm — вопрос «да/нет», по умолчанию «нет».
 	Confirm(question string) bool
-	// ConfirmPaid — ученик оформил подписку и хочет проверить её сейчас
-	// (Enter — да). Без терминала — нет.
+}
+
+// PaidUI — вызывающий, который ждёт оплаты подписки (claudebox start).
+// Установка его не реализует: без подписки этап кончается сразу, страница
+// оплаты не открывается.
+type PaidUI interface {
+	// ConfirmPaid — ученик оформил подписку и хочет проверить её сейчас.
 	ConfirmPaid(question string) bool
 }
 
@@ -49,13 +54,7 @@ const startRounds = 3
 // каждом запуске — по статусу Claude Code и запомненному аккаунту, — так
 // что прерванный этап продолжается с того же места.
 func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartResult, error) {
-	return o.start(ctx, srv, ui, true)
-}
-
-// start — этапы начала работы. offer=false (установка): без подписки этап
-// заканчивается сразу, страница оплаты не открывается и ответа не ждут.
-func (o *Ops) start(ctx context.Context, srv server.Server, ui StartUI, offer bool) (*StartResult, error) {
-	res, err := o.stages(ctx, srv, ui, offer)
+	res, err := o.stages(ctx, srv, ui)
 	if res != nil {
 		o.rememberSubscription(res)
 	}
@@ -65,18 +64,15 @@ func (o *Ops) start(ctx context.Context, srv server.Server, ui StartUI, offer bo
 // rememberSubscription запоминает для строки над меню, кончилось ли дело
 // отсутствием подписки.
 func (o *Ops) rememberSubscription(res *StartResult) {
-	cfg, err := o.Store.Load()
-	if err != nil {
-		return
-	}
 	no := !res.Ready && res.Missing == MissingSubscription
-	if cfg.NoSubscription != no {
-		cfg.NoSubscription = no
-		_ = o.Store.Save(cfg)
-	}
+	o.updateConfig(func(c *config.Config) bool {
+		changed := c.NoSubscription != no
+		c.NoSubscription = no
+		return changed
+	})
 }
 
-func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI, offer bool) (*StartResult, error) {
+func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI) (*StartResult, error) {
 	res := &StartResult{}
 	for round := 0; round < startRounds; round++ {
 		st := o.authState(ctx, srv)
@@ -90,7 +86,7 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI, offer b
 		needSub := false
 		if !st.LoggedIn {
 			lctx, cancel := ui.Interruptible(ctx)
-			lr, err := o.login(lctx, srv, ui)
+			lr, err := o.loginFlow(lctx, srv, ui)
 			cancel()
 			switch {
 			case err == nil:
@@ -142,11 +138,12 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI, offer b
 
 		// Подписка: страница оформления в браузере сервера, оплата — из той
 		// же страны, что регистрация и работа.
-		if !offer {
+		payer, waits := ui.(PaidUI)
+		if !waits {
 			res.Missing = MissingSubscription
 			return res, nil
 		}
-		paid, err := o.offerSubscription(ctx, srv, ui)
+		paid, err := o.offerSubscription(ctx, srv, ui, payer)
 		if err != nil {
 			return nil, err
 		}
@@ -158,30 +155,24 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI, offer b
 		_, _ = server.Output(ctx, srv, `export PATH="$HOME/.local/bin:$PATH"; claude auth logout >/dev/null 2>&1 || true`)
 	}
 	res.Missing = MissingSubscription
-	return res, &Problem{
-		What:           "Подписка Claude Pro или Max на этом аккаунте так и не появилась",
-		Do:             "проверь на claude.ai (Настройки → Подписка), что оплата прошла и аккаунт тот же, затем: " + Cmd("start"),
-		NoSubscription: true,
-	}
+	return res, &NoSubscriptionError{&Problem{
+		What: "Подписка Claude Pro или Max на этом аккаунте так и не появилась",
+		Do:   "проверь на claude.ai (Настройки → Подписка), что оплата прошла и аккаунт тот же, затем: " + Cmd("start"),
+	}}
 }
-
-// setupStartUI — этапы начала работы внутри установки: оплату не ждут.
-type setupStartUI struct{ SetupUI }
-
-func (setupStartUI) ConfirmPaid(string) bool { return false }
 
 // offerSubscription открывает страницу подписки claude.ai в браузере сервера
 // и вкладку на компьютере, затем ждёт, пока ученик скажет, что оформил её.
 // false — не сейчас.
-func (o *Ops) offerSubscription(ctx context.Context, srv server.Server, ui StartUI) (bool, error) {
+func (o *Ops) offerSubscription(ctx context.Context, srv server.Server, ui StartUI, payer PaidUI) (bool, error) {
 	ui.Warn("У аккаунта Claude нет подписки Pro или Max — без неё Claude Code не работает.")
-	closePage, err := o.showPage(ctx, srv, ui, claudeUpgradePage)
+	closePage, err := o.openServerPage(ctx, srv, ui, claudeUpgradePage)
 	if err != nil {
 		return false, err
 	}
 	defer closePage()
 	ui.Note("Во вкладке открыта страница подписки Claude в браузере сервера. Оформи Pro или Max — оплата пойдёт из страны сервера (как оплатить — в инструкции курса).")
-	return ui.ConfirmPaid("Подписка оформлена — проверить?"), nil
+	return payer.ConfirmPaid("Подписка оформлена — проверить?"), nil
 }
 
 // showInServerBrowser открывает страницу в браузере сервера и вкладку с этим
@@ -191,13 +182,11 @@ func (o *Ops) showInServerBrowser(ctx context.Context, srv server.Server, ui UI,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(page))); err != nil {
+	if err := openInServerBrowser(ctx, srv, page); err != nil {
 		b.Close()
-		return nil, problem("Не удалось открыть страницу в браузере сервера", "повтори: "+Cmd("start"), err)
+		return nil, err
 	}
-	if err := o.Desktop.OpenURL(b.URL); err != nil {
-		ui.Warn("Открой в браузере компьютера: " + b.URL)
-	}
+	o.openTab(b, ui)
 	ui.Note("Вкладка с браузером сервера: " + b.URL)
 	return func() { b.Close() }, nil
 }

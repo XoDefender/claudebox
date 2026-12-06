@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 		detail = err.Error()
 	}
 	if vctx.Err() != nil {
-		return &Problem{What: "Claude на сервере не ответил на проверочный вопрос за " + verifyWait.String(), Do: "повтори проверку: " + Cmd("login"), Detail: detail}
+		return &Problem{What: fmt.Sprintf("Claude на сервере не ответил на проверочный вопрос за %d мин.", int(verifyWait.Minutes())), Do: "повтори проверку: " + Cmd("start"), Detail: detail}
 	}
 	if NoSubscriptionText(answer) {
 		return noSubscription(answer)
@@ -46,8 +47,6 @@ else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 func verifyAdvice(answer string) string {
 	a := strings.ToLower(answer)
 	switch {
-	case containsAny(a, "subscription", "upgrade", "credit balance", "billing", "plan "):
-		return "нужна подписка Claude Pro или Max; оформи её и продолжи: " + Cmd("start")
 	case containsAny(a, "/login", "not logged in", "log in", "login", "oauth", "api key", "authentication", "401", "unauthorized"):
 		return "войди в Claude заново: " + Cmd("login")
 	case containsAny(a, "not available", "unsupported", "region", "country", "403", "forbidden"):

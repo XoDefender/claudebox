@@ -66,10 +66,15 @@ func fullPrefix(self string) string {
 			return "~/" + rest
 		}
 	}
-	if shellSafe(self) {
-		return self
+	return shellArg(self)
+}
+
+// shellArg — аргумент для оболочки macOS: как есть или в одинарных кавычках.
+func shellArg(s string) string {
+	if shellSafe(s) {
+		return s
 	}
-	return "'" + strings.ReplaceAll(self, "'", `'\''`) + "'"
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // shellSafe — путь можно вставить в оболочку без кавычек.

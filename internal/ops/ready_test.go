@@ -33,7 +33,7 @@ func TestVerifyClaude(t *testing.T) {
 				return
 			}
 			var p *Problem
-			if !errors.As(err, &p) || p.NoSubscription || !strings.Contains(p.What, "не ответил") || !strings.Contains(p.Do, c.advice) {
+			if !errors.As(err, &p) || IsNoSubscription(err) || !strings.Contains(p.What, "не ответил") || !strings.Contains(p.Do, c.advice) {
 				t.Fatalf("ждали «не ответил» с советом %q, получили %v", c.advice, err)
 			}
 		})

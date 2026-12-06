@@ -37,12 +37,10 @@ const (
 
 // SetupResult — итог установки.
 type SetupResult struct {
-	Addr     string
-	Account  string // аккаунт Claude, если вход есть
-	LoggedIn bool
-	Ready    bool    // Claude на сервере ответил на проверочный вопрос
-	Missing  Missing // чего не хватает, если не Ready
-	LogPath  string
+	Addr        string
+	StartResult      // Claude готов? аккаунт, чего не хватает
+	LoggedIn    bool // Claude Code на сервере вошёл
+	LogPath     string
 }
 
 // NormalizeAddr приводит ввод ученика к виду хост:порт.
@@ -214,10 +212,11 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	// Те же этапы, что у claudebox start, но без ожидания оплаты: установка в
 	// подписку не упирается. Подписка уже есть — Claude заработает сразу.
 	ui.Step(5, total, SetupSteps[4])
-	sr, err := o.start(ctx, conn, setupStartUI{ui}, false)
+	// SetupUI не ждёт оплаты (не PaidUI) — без подписки этап кончится сразу.
+	sr, err := o.Start(ctx, conn, ui)
 	switch {
 	case err == nil:
-		res.Ready, res.Missing, res.Account = sr.Ready, sr.Missing, sr.Account
+		res.StartResult = *sr
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	default:
@@ -252,16 +251,13 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 		}
 	}
 
-	cfg.SetupDone = true
-	// Вход на claude.ai во время установки отмечен в данных программы
-	// отдельно — не затереть его прежней копией.
-	if cur, err := o.Store.Load(); err == nil && cur.ClaudeAccount {
-		cfg.ClaudeAccount = true
-	}
-	if res.LoggedIn {
-		cfg.ClaudeAccount = true
-	}
-	_ = o.Store.Save(cfg)
+	// Свежая копия: этапы аккаунта сами отметили в данных программы, что
+	// аккаунт есть и есть ли подписка, — прежняя копия cfg их бы затёрла.
+	o.updateConfig(func(c *config.Config) bool {
+		c.SetupDone = true
+		c.ClaudeAccount = c.ClaudeAccount || res.LoggedIn
+		return true
+	})
 	return res, nil
 }
 

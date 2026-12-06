@@ -136,11 +136,11 @@ func ValidProjectName(name string) error {
 }
 
 // NewProject заводит новый проект на сервере: пустая папка ~/projects/<имя>
-// с git. Занятое имя не трогается.
-func (o *Ops) NewProject(ctx context.Context, srv server.Server, name string) (string, error) {
+// с git. Занятое имя не трогается: taken=true.
+func (o *Ops) NewProject(ctx context.Context, srv server.Server, name string) (path string, taken bool, err error) {
 	name = strings.TrimSpace(name)
 	if err := ValidProjectName(name); err != nil {
-		return "", err
+		return "", false, err
 	}
 	out, err := server.Output(ctx, srv, `set -e
 d="$HOME/projects/"`+server.Quote(name)+`
@@ -150,19 +150,11 @@ mkdir "$d"
 git -C "$d" init -q
 echo "@@created $d"`)
 	if err != nil {
-		return "", serverProblem("Не удалось завести проект на сервере", err)
+		return "", false, serverProblem("Не удалось завести проект на сервере", err)
 	}
 	if hasEvent(out, "exists") {
-		return "", &Problem{What: "Проект «" + name + "» уже есть на сервере — не трогаю его", Do: "открыть его: " + Cmd("open") + " " + shellArg(name) + "; или выбери другое имя"}
+		return "", true, nil
 	}
-	return o.ProjectPath(ctx, srv, name)
-}
-
-// shellArg — аргумент команды для подсказки: в кавычках, если в нём пробелы
-// или особые символы.
-func shellArg(s string) string {
-	if shellSafe(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	path, err = o.ProjectPath(ctx, srv, name)
+	return path, false, err
 }

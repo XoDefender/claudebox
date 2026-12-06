@@ -384,9 +384,14 @@ func (a *app) cmdLogin(ctx context.Context, args []string) error {
 	return nil
 }
 
-// startUI — этапы начала работы: вопросы и прерывание Ctrl+C.
-type startUI struct{ setupUI }
+// startUI — этапы начала работы: вопросы, прерывание Ctrl+C и ожидание
+// оплаты подписки (ops.PaidUI).
+type startUI struct{ uiAdapter }
 
+func (u startUI) Interruptible(ctx context.Context) (context.Context, context.CancelFunc) {
+	return u.a.sig.Scope(ctx)
+}
+func (u startUI) Confirm(q string) bool { return u.a.t.Confirm(q, false) }
 func (u startUI) ConfirmPaid(q string) bool {
 	if !u.a.t.tty {
 		return false
@@ -400,7 +405,7 @@ func (a *app) cmdStart(ctx context.Context, args []string) error {
 		return err
 	}
 	defer srv.Close()
-	res, err := a.ops.Start(ctx, srv, startUI{setupUI{uiAdapter{a}}})
+	res, err := a.ops.Start(ctx, srv, startUI{uiAdapter{a}})
 	if err != nil {
 		return err
 	}
@@ -489,10 +494,13 @@ func (a *app) newProject(ctx context.Context, srv server.Server) (string, error)
 			t.Note("Отменено — имя не введено.")
 			return "", nil
 		}
-		path, err := a.ops.NewProject(ctx, srv, name)
-		var p *ops.Problem
-		if errors.As(err, &p) && path == "" && !strings.HasPrefix(p.What, "Не удалось") {
-			t.Warn(p.Error())
+		if err := ops.ValidProjectName(name); err != nil {
+			t.Warn(err.Error())
+			continue
+		}
+		path, taken, err := a.ops.NewProject(ctx, srv, name)
+		if taken {
+			t.Warn("Проект «" + name + "» уже есть на сервере — не трогаю его. Выбери другое имя (открыть его: " + ops.Cmd("open") + " " + quoteArg(name) + ").")
 			continue
 		}
 		return path, err
@@ -509,24 +517,25 @@ func (a *app) printFirstSteps() {
 	t.Println("  3. Задача на часы, а ноутбук хочется закрыть, — запусти её в долгой сессии: " + t.c(cBold, ops.Cmd("session")))
 }
 
+// missingText — чего не хватает, чтобы Claude заработал: коротко для
+// строки над меню, заголовок и что сделать — для финала (дальше — команда
+// claudebox start).
+var missingText = map[ops.Missing]struct{ header, title, next string }{
+	ops.MissingAccount:      {"аккаунта Claude нет", "Аккаунт Claude ещё не создан.", "Создай его и оформи подписку Pro или Max в браузере сервера — его откроет команда: "},
+	ops.MissingSubscription: {"аккаунт есть, подписки нет", "Осталось одно: подписка Claude Pro или Max.", "Оформи её, когда будешь готов, затем: "},
+	ops.MissingLogin:        {"аккаунт есть, Claude не вошёл", "Вход Claude Code не завершён.", "Продолжить: "},
+	ops.MissingCheck:        {"Claude вошёл, но не ответил", "Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше.", "Повторить: "},
+}
+
 // printMissing — чего не хватает, чтобы Claude заработал, и одна команда.
 func (a *app) printMissing(m ops.Missing) {
 	t := a.t
-	start := t.c(cBold, ops.Cmd("start"))
-	switch m {
-	case ops.MissingAccount:
-		t.Println(t.c(cYell+cBold, "Аккаунт Claude ещё не создан."))
-		t.Println("  Создай его на claude.ai и оформи подписку Claude Pro или Max, затем: " + start)
-	case ops.MissingSubscription:
-		t.Println(t.c(cYell+cBold, "Осталось одно: подписка Claude Pro или Max."))
-		t.Println("  Оформи её, когда будешь готов, затем: " + start)
-	case ops.MissingCheck:
-		t.Println(t.c(cYell+cBold, "Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше."))
-		t.Println("  Повторить: " + start)
-	default:
-		t.Println(t.c(cYell+cBold, "Вход Claude Code не завершён."))
-		t.Println("  Продолжить: " + start)
+	txt, ok := missingText[m]
+	if !ok {
+		txt = missingText[ops.MissingLogin]
 	}
+	t.Println(t.c(cYell+cBold, txt.title))
+	t.Println("  " + txt.next + t.c(cBold, ops.Cmd("start")))
 }
 
 func (a *app) cmdSync(ctx context.Context, args []string) error {
@@ -551,7 +560,7 @@ func (a *app) cmdAddComputer(ctx context.Context, args []string) error {
 		if !t.tty {
 			return &ops.Problem{What: "Не указана строка с ключом", Do: ops.Cmd("add-computer") + " \"ssh-ed25519 …\""}
 		}
-		t.Println("  Вставь строку, которую показал claudebox на новом компьютере (начинается с ssh-ed25519):")
+		t.Println("  Вставь команду (или строку ключа), которую показал claudebox на новом компьютере:")
 		s, err := t.ReadLine("  > ")
 		if err != nil {
 			return err

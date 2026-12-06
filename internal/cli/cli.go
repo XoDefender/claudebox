@@ -189,14 +189,9 @@ func (a *app) headerLine(h ops.Header) string {
 	} else {
 		parts = append(parts, t.c(cYell, "страна не определилась"))
 	}
-	switch h.Missing {
-	case ops.MissingAccount:
-		parts = append(parts, t.c(cYell, "аккаунта Claude нет"))
-	case ops.MissingSubscription:
-		parts = append(parts, t.c(cYell, "аккаунт есть, подписки нет"))
-	case ops.MissingLogin:
-		parts = append(parts, t.c(cYell, "аккаунт есть, Claude не вошёл"))
-	default:
+	if txt, ok := missingText[h.Missing]; ok {
+		parts = append(parts, t.c(cYell, txt.header))
+	} else {
 		parts = append(parts, "аккаунт: "+h.Account)
 	}
 	return strings.Join(parts, " · ")

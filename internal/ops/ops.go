@@ -45,11 +45,11 @@ type Ops struct {
 	// Connect — подключение к настроенному серверу как dev. По умолчанию —
 	// SSH по ключу claudebox с проверкой запомненного отпечатка.
 	Connect func(ctx context.Context) (server.Server, error)
-	// login — вход в Claude через браузер сервера (Login); showPage —
+	// loginFlow — вход в Claude через браузер сервера (Login); openServerPage —
 	// страница в браузере сервера и вкладка на компьютере (closePage её
 	// закрывает). Подменяются в тестах этапов claudebox start.
-	login    func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error)
-	showPage func(ctx context.Context, srv server.Server, ui UI, page string) (closePage func(), err error)
+	loginFlow      func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error)
+	openServerPage func(ctx context.Context, srv server.Server, ui UI, page string) (closePage func(), err error)
 }
 
 // DefaultEnv — окружение настоящего компьютера.
@@ -86,9 +86,17 @@ func claudeDir(home string) string {
 func New(env Env) *Ops {
 	o := &Ops{Env: env}
 	o.Connect = o.connectSSH
-	o.login = o.Login
-	o.showPage = o.showInServerBrowser
+	o.loginFlow = o.Login
+	o.openServerPage = o.showInServerBrowser
 	return o
+}
+
+// updateConfig меняет данные программы на компьютере по свежей копии:
+// change правит её и говорит, сохранять ли.
+func (o *Ops) updateConfig(change func(*config.Config) bool) {
+	if cfg, err := o.Store.Load(); err == nil && change(&cfg) {
+		_ = o.Store.Save(cfg)
+	}
 }
 
 // Problem — остановка: что случилось и что делать, отдельно — подробности.
@@ -96,9 +104,6 @@ type Problem struct {
 	What   string
 	Do     string
 	Detail string
-	// NoSubscription — причина в том, что у аккаунта Claude нет подписки Pro
-	// или Max: этап «Подписка» claudebox start.
-	NoSubscription bool
 }
 
 func (p *Problem) Error() string {

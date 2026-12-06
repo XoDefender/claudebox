@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"claudebox/internal/config"
 	"claudebox/internal/scripts"
 	"claudebox/internal/server"
 )
@@ -141,9 +142,6 @@ type Callback struct {
 	Code  string
 	State string
 	Local bool // перенаправление на localhost: код отдаётся Claude Code запросом на сервере
-	// NoSubscription — вместо кода Claude Code сказал, что нужна подписка
-	// (текст из окна входа).
-	NoSubscription string
 }
 
 // codePageHosts — где Anthropic показывает код входа Claude Code.
@@ -247,26 +245,42 @@ var (
 	planRe  = regexp.MustCompile(`"subscriptionType"\s*:\s*"([^"]*)"`)
 	// noSubscriptionRe — Claude Code говорит, что без подписки Pro или Max он
 	// не работает («Claude Max or Pro is required to connect to Claude Code»).
-	noSubscriptionRe = regexp.MustCompile(`(?i)(max or pro is required|pro or max is required|requires? an? (claude )?(pro|max)|(pro|max) (plan |subscription )?(is )?required|subscription (is )?required|upgrade (to|your) (claude )?(pro|max|plan))`)
+	noSubscriptionRe = regexp.MustCompile(`(?i)(max or pro is required|pro or max is required|requires? an? (claude )?(pro|max)|(pro|max) (plan |subscription )?(is )?required|subscription (is )?required|no active subscription|subscription (has )?(expired|ended)|upgrade (to|your) (claude )?(pro|max|plan))`)
 )
 
 // NoSubscriptionText — в тексте Claude Code сказано, что нужна подписка.
 func NoSubscriptionText(s string) bool { return noSubscriptionRe.MatchString(s) }
 
+// NoSubscriptionError — у аккаунта Claude нет подписки Pro или Max: это
+// этап «Подписка» claudebox start, а не сбой. Печатается как Problem.
+type NoSubscriptionError struct{ *Problem }
+
+func (e *NoSubscriptionError) Unwrap() error { return e.Problem }
+
 // IsNoSubscription — остановка из-за того, что у аккаунта нет подписки.
 func IsNoSubscription(err error) bool {
-	var p *Problem
-	return errors.As(err, &p) && p.NoSubscription
+	var e *NoSubscriptionError
+	return errors.As(err, &e)
 }
 
 // noSubscription — остановка «нет подписки».
-func noSubscription(detail string) *Problem {
-	return &Problem{
-		What:           "У аккаунта Claude нет подписки Pro или Max — без неё Claude Code не работает",
-		Do:             "оформи подписку и продолжи: " + Cmd("start"),
-		Detail:         strings.TrimSpace(detail),
-		NoSubscription: true,
+func noSubscription(detail string) error {
+	return &NoSubscriptionError{&Problem{
+		What:   "У аккаунта Claude нет подписки Pro или Max — без неё Claude Code не работает",
+		Do:     "оформи подписку и продолжи: " + Cmd("start"),
+		Detail: strings.TrimSpace(detail),
+	}}
+}
+
+// loginPane — что сейчас в окне входа Claude Code; history — с прокруткой
+// назад (длинная ссылка входа могла уехать вверх).
+func loginPane(ctx context.Context, srv server.Server, history bool) string {
+	cmd := loginTmux + ` capture-pane -p -J -t login`
+	if history {
+		cmd += ` -S -200`
 	}
+	out, _ := server.Output(ctx, srv, cmd+` 2>/dev/null || true`)
+	return out
 }
 
 // ParseAuth разбирает факты о входе.
@@ -356,17 +370,14 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	if err != nil {
 		return nil, err
 	}
-	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(loginURL))); err != nil {
-		return nil, problem("Не удалось открыть страницу входа в браузере сервера", "повтори: "+Cmd("login"), err)
+	if err := openInServerBrowser(ctx, srv, loginURL); err != nil {
+		return nil, err
 	}
 	ui.Note("Во вкладке открылась страница подтверждения входа Claude Code — подтверди его (кнопка «Authorize»). Дальше всё произойдёт само. Если там написано, что нужна подписка Pro или Max, — нажми Ctrl+C: продолжишь после оплаты.")
 
 	cb, err := waitCallback(ctx, srv, ui)
 	if err != nil {
 		return nil, err
-	}
-	if cb.NoSubscription != "" {
-		return nil, noSubscription(cb.NoSubscription)
 	}
 	if cb.Local {
 		_, err = server.Output(ctx, srv, `curl -sS --max-time 20 `+server.Quote(cb.URL)+` >/dev/null`)
@@ -386,14 +397,14 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 		if st := o.authState(ctx, srv); st.LoggedIn {
 			return &LoginResult{Email: st.Email}, nil
 		}
-		if pane, _ := server.Output(ctx, srv, loginTmux+` capture-pane -p -J -t login 2>/dev/null || true`); NoSubscriptionText(pane) {
+		if pane := loginPane(ctx, srv, false); NoSubscriptionText(pane) {
 			return nil, noSubscription(pane)
 		}
 		if err := sleepCtx(ctx, loginPoll); err != nil {
 			return nil, err
 		}
 	}
-	pane, _ := server.Output(ctx, srv, loginTmux+` capture-pane -p -J -t login 2>/dev/null || true`)
+	pane := loginPane(ctx, srv, false)
 	return nil, &Problem{What: "Claude Code не подтвердил вход", Do: "повтори: " + Cmd("login"), Detail: strings.TrimSpace(pane)}
 }
 
@@ -402,7 +413,7 @@ func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
 	pressed := false
 	var pane string
 	for time.Now().Before(deadline) {
-		pane, _ = server.Output(ctx, srv, loginTmux+` capture-pane -p -J -t login -S -200 2>/dev/null || true`)
+		pane = loginPane(ctx, srv, true)
 		if u := FindLoginURL(pane); u != "" {
 			return u, nil
 		}
@@ -424,6 +435,7 @@ var challengeWarnAfter = 30 * time.Second
 
 func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, error) {
 	var cb Callback
+	refused := ""
 	polls := 0
 	ok, err := waitTabs(ctx, srv, ui, loginUserWait, func(tabs []byte) (found bool) {
 		if cb, found = FindCallback(tabs); found {
@@ -432,8 +444,8 @@ func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, erro
 		// Изредка — окно входа Claude Code: без подписки он может отказать
 		// сам, не дождавшись кода.
 		if polls++; polls%5 == 0 {
-			if pane, _ := server.Output(ctx, srv, loginTmux+` capture-pane -p -J -t login 2>/dev/null || true`); NoSubscriptionText(pane) {
-				cb = Callback{NoSubscription: pane}
+			if pane := loginPane(ctx, srv, false); NoSubscriptionText(pane) {
+				refused = pane
 				return true
 			}
 		}
@@ -441,6 +453,9 @@ func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, erro
 	})
 	if err != nil {
 		return Callback{}, err
+	}
+	if refused != "" {
+		return Callback{}, noSubscription(refused)
 	}
 	if !ok {
 		return Callback{}, &Problem{
@@ -456,12 +471,10 @@ func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, erro
 // Программа ждёт, пока вкладка дойдёт до страницы чата, и запоминает, что
 // аккаунт есть.
 func (o *Ops) signIn(ctx context.Context, srv server.Server, b *BrowserSession, ui UI) error {
-	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(claudeLoginPage))); err != nil {
-		return problem("Не удалось открыть claude.ai в браузере сервера", "повтори: "+Cmd("login"), err)
+	if err := openInServerBrowser(ctx, srv, claudeLoginPage); err != nil {
+		return err
 	}
-	if err := o.Desktop.OpenURL(b.URL); err != nil {
-		ui.Warn("Открой в браузере компьютера: " + b.URL)
-	}
+	o.openTab(b, ui)
 	ui.Note("Во вкладке " + b.URL + " открыт браузер сервера со страницей claude.ai. Войди в свой аккаунт Claude или зарегистрируйся — программа заметит это сама. Ctrl+C — прервать.")
 	ok, err := waitTabs(ctx, srv, ui, accountWait, SignedInTab)
 	if err != nil {
@@ -480,9 +493,25 @@ func (o *Ops) signIn(ctx context.Context, srv server.Server, b *BrowserSession, 
 
 // rememberAccount отмечает в данных программы, что аккаунт Claude есть.
 func (o *Ops) rememberAccount() {
-	if cfg, err := o.Store.Load(); err == nil && !cfg.ClaudeAccount {
-		cfg.ClaudeAccount = true
-		_ = o.Store.Save(cfg)
+	o.updateConfig(func(c *config.Config) bool {
+		changed := !c.ClaudeAccount
+		c.ClaudeAccount = true
+		return changed
+	})
+}
+
+// openInServerBrowser открывает страницу в браузере сервера.
+func openInServerBrowser(ctx context.Context, srv server.Server, page string) error {
+	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(page))); err != nil {
+		return problem("Не удалось открыть страницу в браузере сервера", "повтори: "+Cmd("start"), err)
+	}
+	return nil
+}
+
+// openTab открывает на компьютере вкладку с браузером сервера.
+func (o *Ops) openTab(b *BrowserSession, ui UI) {
+	if err := o.Desktop.OpenURL(b.URL); err != nil {
+		ui.Warn("Открой в браузере компьютера: " + b.URL)
 	}
 }
 
