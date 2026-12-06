@@ -241,7 +241,9 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 
 	// --- 6. VS Code -----------------------------------------------------------
 	ui.Step(6, total, SetupSteps[5])
-	if _, err := o.SetupVSCode(ctx, conn, ui, true); err != nil {
+	// Claude работает — окно VS Code откроется в первом проекте (его
+	// выбирает вызывающий), а не пустым.
+	if _, err := o.SetupVSCode(ctx, conn, ui, !res.Ready); err != nil {
 		var p *Problem
 		if errors.As(err, &p) {
 			ui.Warn(p.Error())

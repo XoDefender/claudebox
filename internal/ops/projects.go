@@ -119,3 +119,50 @@ func (o *Ops) LongTask(ctx context.Context, srv server.Server, project string) (
 	}
 	return name, nil
 }
+
+// ValidProjectName — имя новой папки проекта: без «/» и «\», не скрытое, не
+// длиннее 64 символов, без управляющих символов.
+func ValidProjectName(name string) error {
+	bad := &Problem{What: "Такое имя проекта не подходит", Do: "возьми короткое имя латиницей, например my-site"}
+	if name == "" || len([]rune(name)) > 64 || strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\`) {
+		return bad
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return bad
+		}
+	}
+	return nil
+}
+
+// NewProject заводит новый проект на сервере: пустая папка ~/projects/<имя>
+// с git. Занятое имя не трогается.
+func (o *Ops) NewProject(ctx context.Context, srv server.Server, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if err := ValidProjectName(name); err != nil {
+		return "", err
+	}
+	out, err := server.Output(ctx, srv, `set -e
+d="$HOME/projects/"`+server.Quote(name)+`
+if [ -e "$d" ]; then echo "@@exists"; exit 0; fi
+mkdir -p "$HOME/projects"
+mkdir "$d"
+git -C "$d" init -q
+echo "@@created $d"`)
+	if err != nil {
+		return "", serverProblem("Не удалось завести проект на сервере", err)
+	}
+	if hasEvent(out, "exists") {
+		return "", &Problem{What: "Проект «" + name + "» уже есть на сервере — не трогаю его", Do: "открыть его: " + Cmd("open") + " " + shellArg(name) + "; или выбери другое имя"}
+	}
+	return o.ProjectPath(ctx, srv, name)
+}
+
+// shellArg — аргумент команды для подсказки: в кавычках, если в нём пробелы
+// или особые символы.
+func shellArg(s string) string {
+	if shellSafe(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

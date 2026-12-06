@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,5 +181,34 @@ func TestSetupStageWithoutSubscription(t *testing.T) {
 	res, err = e.ops.start(context.Background(), e.srv, setupStartUI{&recUI{}}, false)
 	if err != nil || !res.Ready {
 		t.Fatalf("с подпиской: res=%+v err=%v", res, err)
+	}
+}
+
+// К47: новый проект — пустая папка с git в ~/projects; занятое имя не
+// трогается, негодные имена отвергаются до сервера.
+func TestNewProject(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	path, err := e.ops.NewProject(ctx, e.srv, " my-site ")
+	if err != nil || path != e.srv.Home+"/projects/my-site" {
+		t.Fatalf("path=%q err=%v", path, err)
+	}
+	if !exists(filepath.Join(path, ".git")) {
+		t.Fatal("в новом проекте нет git")
+	}
+	write(t, filepath.Join(path, "index.html"), "моё")
+	if _, err := e.ops.NewProject(ctx, e.srv, "my-site"); err == nil || !strings.Contains(err.Error(), "уже есть") {
+		t.Fatalf("занятое имя: %v", err)
+	}
+	if read(t, filepath.Join(path, "index.html")) != "моё" {
+		t.Fatal("существующий проект тронут")
+	}
+	for _, bad := range []string{"", ".hidden", "a/b", `a\b`, "x\ny"} {
+		if _, err := e.ops.NewProject(ctx, e.srv, bad); err == nil {
+			t.Errorf("имя %q принято", bad)
+		}
+	}
+	if _, err := e.ops.NewProject(ctx, e.srv, "сайт визитка"); err != nil {
+		t.Fatalf("имя с пробелом и кириллицей: %v", err)
 	}
 }

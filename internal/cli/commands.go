@@ -116,6 +116,15 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 	if res.Ready {
 		t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + ops.HostOf(res.Addr) + " — рабочее место с Claude Code; Claude отвечает" + ops.AccountSuffix(res.Account) + ".")
 		t.Println("  Панель Claude Code в VS Code на сервере пользуется тем же входом.")
+		// Claude уже работает — сразу к первому проекту; окно VS Code
+		// откроется в нём.
+		if srv, err := a.ops.Connect(ctx); err == nil {
+			err = a.firstProject(ctx, srv, true)
+			srv.Close()
+			if err != nil {
+				a.printErr(err)
+			}
+		}
 	} else {
 		// Сервер готов и без подписки — не хватает одного, и одна команда.
 		t.Println(t.c(cGreen+cBold, "Сервер "+ops.HostOf(res.Addr)+" готов."))
@@ -402,8 +411,102 @@ func (a *app) cmdStart(ctx context.Context, args []string) error {
 	}
 	a.t.Println(a.t.c(cGreen+cBold, "Claude на сервере работает") + ops.AccountSuffix(res.Account) + ".")
 	a.t.Println("  Панель Claude Code в VS Code на сервере пользуется тем же входом.")
-	a.t.Println("  Перенести проект с компьютера: " + a.t.c(cBold, ops.Cmd("move")) + "; открыть проект на сервере: " + a.t.c(cBold, ops.Cmd("open")))
+	return a.firstProject(ctx, srv, false)
+}
+
+// firstProject — последний этап: проект, в котором Claude получит первую
+// задачу. VS Code открывается в нём, а ученик узнаёт, как дать задачу.
+// fromSetup — вызов из установки: там окно VS Code ещё не открывалось, и
+// «Не сейчас» открывает его без проекта.
+func (a *app) firstProject(ctx context.Context, srv server.Server, fromSetup bool) error {
+	t := a.t
+	if !t.tty {
+		t.Println("  Перенести проект с компьютера: " + ops.Cmd("move") + " <папка> --open; открыть проект на сервере: " + ops.Cmd("open") + " <проект>")
+		return nil
+	}
+	names, _ := a.ops.Projects(ctx, srv)
+	const (
+		optMove = "Перенести проект с компьютера"
+		optNew  = "Начать новый проект"
+		optOpen = "Открыть проект, который уже на сервере"
+		optNot  = "Не сейчас"
+	)
+	opts := []string{optMove, optNew}
+	if len(names) > 0 {
+		opts = append(opts, optOpen)
+	}
+	opts = append(opts, optNot)
+	t.Println()
+	idx, ok, err := t.Choose([]string{t.c(cBold, "С чего начнём?")}, opts, 0, "↑↓ — выбрать, Enter — выполнить")
+	if err != nil {
+		return err
+	}
+	choice := optNot
+	if ok {
+		choice = opts[idx]
+	}
+	switch choice {
+	case optMove:
+		if err := a.cmdMove(ctx, []string{"--open"}); err != nil {
+			return err
+		}
+	case optNew:
+		path, err := a.newProject(ctx, srv)
+		if err != nil || path == "" {
+			return err
+		}
+		if err := a.ops.OpenInVSCode(ctx, path); err != nil {
+			return err
+		}
+		t.OK("Проект заведён на сервере (" + path + ") и открыт в VS Code.")
+	case optOpen:
+		if err := a.cmdOpen(ctx, nil); err != nil {
+			return err
+		}
+	default:
+		if fromSetup {
+			if home, err := a.ops.ProjectPath(ctx, srv, ""); err == nil {
+				_ = a.ops.OpenInVSCode(ctx, strings.TrimSuffix(home, "/"))
+			}
+		}
+		t.Println("  Когда будешь готов: перенести проект — " + t.c(cBold, ops.Cmd("move")) + ", начать или открыть — " + t.c(cBold, ops.Cmd("start")))
+		return nil
+	}
+	a.printFirstSteps()
 	return nil
+}
+
+// newProject спрашивает имя и заводит пустой проект на сервере.
+func (a *app) newProject(ctx context.Context, srv server.Server) (string, error) {
+	t := a.t
+	for {
+		name, err := t.ReadLine("  Как назвать проект (латиницей, например my-site): ")
+		if err != nil {
+			return "", err
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			t.Note("Отменено — имя не введено.")
+			return "", nil
+		}
+		path, err := a.ops.NewProject(ctx, srv, name)
+		var p *ops.Problem
+		if errors.As(err, &p) && path == "" && !strings.HasPrefix(p.What, "Не удалось") {
+			t.Warn(p.Error())
+			continue
+		}
+		return path, err
+	}
+}
+
+// printFirstSteps — три строки о том, как начать работу с Claude.
+func (a *app) printFirstSteps() {
+	t := a.t
+	t.Println()
+	t.Println(t.c(cBold, "Как начать:"))
+	t.Println("  1. В VS Code открой панель Claude Code — значок Claude в правом верхнем углу окна или на панели слева.")
+	t.Println("  2. Напиши Claude задачу обычными словами, например: «Сделай сайт-визитку с моим именем и контактами».")
+	t.Println("  3. Задача на часы, а ноутбук хочется закрыть, — запусти её в долгой сессии: " + t.c(cBold, ops.Cmd("session")))
 }
 
 // printMissing — чего не хватает, чтобы Claude заработал, и одна команда.
