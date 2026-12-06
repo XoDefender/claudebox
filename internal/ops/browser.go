@@ -110,9 +110,9 @@ func (o *Ops) StartBrowser(ctx context.Context, srv server.Server, ui UI) (*Brow
 func browserProblem(out string, err error) error {
 	detail := strings.TrimSpace(out + "\n" + err.Error())
 	if strings.Contains(detail, "permission denied") && strings.Contains(detail, "docker") {
-		return &Problem{What: "Пользователь dev на сервере не может запускать Docker", Do: "запусти claudebox setup ещё раз", Detail: detail}
+		return &Problem{What: "Пользователь dev на сервере не может запускать Docker", Do: "запусти " + Cmd("setup") + " ещё раз", Detail: detail}
 	}
-	return &Problem{What: "Браузер на сервере не запустился", Do: "повтори; если не выйдет — claudebox check покажет, что не так", Detail: detail}
+	return &Problem{What: "Браузер на сервере не запустился", Do: "повтори; если не выйдет — " + Cmd("check") + " покажет, что не так", Detail: detail}
 }
 
 // Close закрывает туннель и останавливает браузер на сервере — его процессы

@@ -116,7 +116,7 @@ func (o *Ops) PrepareMove(ctx context.Context, srv server.Server, folder string)
 
 	free, err := freeSpace(ctx, srv)
 	if err != nil {
-		return nil, problem("Не удалось узнать, сколько места на сервере", "повтори перенос; если повторится — запусти claudebox check", err)
+		return nil, problem("Не удалось узнать, сколько места на сервере", "повтори перенос; если повторится — запусти "+Cmd("check"), err)
 	}
 	plan.Free = free
 	names, err := o.Projects(ctx, srv)

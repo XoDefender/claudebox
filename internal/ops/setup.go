@@ -161,7 +161,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	dev, err := o.DialSSH(ctx, server.DialOptions{Addr: addr, User: "dev", Signer: key.Signer, HostKey: savedHostKey(cfg.HostKey)})
 	if err != nil {
 		return nil, problem("Не удалось войти на сервер как dev по ключу claudebox — вход по паролю оставлен рабочим",
-			"запусти claudebox setup ещё раз; если повторится — пришли в чат курса подробности ниже", err)
+			"запусти "+Cmd("setup")+" ещё раз; если повторится — пришли в чат курса подробности ниже", err)
 	}
 	conn = dev
 	ui.Info("claudebox вошёл на сервер как dev по ключу")
@@ -194,7 +194,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	ui.Step(3, total, SetupSteps[2])
 	ver, err := installClaude(ctx, conn, logf)
 	if err != nil {
-		return nil, problem("Не удалось поставить Claude Code на сервер", "запусти claudebox setup ещё раз — установка продолжится с этого места", err)
+		return nil, problem("Не удалось поставить Claude Code на сервер", "запусти "+Cmd("setup")+" ещё раз — установка продолжится с этого места", err)
 	}
 	ui.Info("Claude Code " + ver)
 
@@ -224,7 +224,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 			} else {
 				ui.Warn("Вход в Claude не завершён: " + err.Error())
 			}
-			ui.Warn("Остальная установка продолжается. Войти можно позже: claudebox → «Войти в Claude» (или claudebox login).")
+			ui.Warn("Остальная установка продолжается. Войти можно позже: " + Cmd("login"))
 		} else {
 			res.LoggedIn, res.Account = true, lr.Email
 			ui.Info("Claude Code на сервере вошёл" + AccountSuffix(lr.Email))
@@ -251,7 +251,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 // при первой настройке сервера с первого компьютера. Второй компьютер и
 // повторная настройка серверную настройку не трогают: она может быть новее.
 func (o *Ops) setupClaudeConfig(ctx context.Context, conn server.Server, cfg *config.Config, ui UI) {
-	const again = " Перенести: claudebox → «Перенести настройку Claude»."
+	again := " Перенести: " + Cmd("sync-claude") + "."
 	switch {
 	case !cfg.Primary:
 		ui.Info("Второй компьютер свою настройку Claude сам не переносит, чтобы не затереть серверную более старой копией." + again)
@@ -337,7 +337,7 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 		return nil, false, explainDial(addr, err)
 	}
 	if auth.PasswordOffered {
-		return nil, false, problem("Пароль не подошёл", "проверь пароль root в письме провайдера (его можно сбросить в панели провайдера) и запусти claudebox setup ещё раз", err)
+		return nil, false, problem("Пароль не подошёл", "проверь пароль root в письме провайдера (его можно сбросить в панели провайдера) и запусти "+Cmd("setup")+" ещё раз", err)
 	}
 
 	// Сервер пароль не принимает — он уже настроен. Новый компьютер
@@ -354,7 +354,7 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 			if ctx.Err() != nil {
 				return nil, false, ctx.Err()
 			}
-			return nil, false, &Problem{What: "Подключение нового компьютера отменено", Do: "когда ключ будет добавлен, запусти claudebox setup ещё раз"}
+			return nil, false, &Problem{What: "Подключение нового компьютера отменено", Do: "когда ключ будет добавлен, запусти " + Cmd("setup") + " ещё раз"}
 		case <-t.C:
 		}
 		srv, err := dial("dev", "", true)
@@ -442,7 +442,7 @@ func preflight(ctx context.Context, conn server.Server) error {
 	out, err := server.Output(ctx, conn, `if [ -r /etc/os-release ]; then . /etc/os-release; fi
 printf 'id=%s\nver=%s\npretty=%s\narch=%s\n' "${ID:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-}" "$(uname -m)"`)
 	if err != nil {
-		return problem("Не удалось проверить систему сервера", "запусти claudebox setup ещё раз", err)
+		return problem("Не удалось проверить систему сервера", "запусти "+Cmd("setup")+" ещё раз", err)
 	}
 	f := scanKV(out)
 	return CheckOS(OSInfo{ID: f["id"], Version: f["ver"], Pretty: f["pretty"], Arch: f["arch"]})
@@ -500,14 +500,14 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 			case "warn":
 				if v, ok := strings.CutPrefix(arg, "docker-old "); ok {
 					ui.Warn("На сервере Docker " + v + " — он закрывает от интернета только порты контейнеров в сети по умолчанию, а порты в своих сетях (docker compose) публикует для всех. " +
-						"Указывай адрес явно (ports: \"127.0.0.1:5432:5432\") или обнови Docker до 24 и новее и запусти claudebox setup ещё раз.")
+						"Указывай адрес явно (ports: \"127.0.0.1:5432:5432\") или обнови Docker до 24 и новее и запусти " + Cmd("setup") + " ещё раз.")
 					return
 				}
 				switch arg {
 				case "swap-unavailable":
 					ui.Warn("подкачку на этом сервере включить нельзя — работаю без неё")
 				case "docker-daemon-json-invalid":
-					ui.Warn("/etc/docker/daemon.json на сервере не разбирается — порты Docker не закрыты от интернета; исправь файл и запусти claudebox setup ещё раз")
+					ui.Warn("/etc/docker/daemon.json на сервере не разбирается — порты Docker не закрыты от интернета; исправь файл и запусти " + Cmd("setup") + " ещё раз")
 				}
 			case "home":
 				home = strings.TrimSpace(arg)
@@ -690,7 +690,7 @@ func (o *Ops) harden(ctx context.Context, conn server.Server, logf *os.File) err
 	if err != nil || !hardened {
 		return &Problem{
 			What:   "Не удалось выключить вход по паролю на сервере — сервер пока открыт для подбора пароля",
-			Do:     "запусти claudebox setup ещё раз",
+			Do:     "запусти " + Cmd("setup") + " ещё раз",
 			Detail: strings.TrimSpace(ev.Tail(10) + "\n" + fmt.Sprint(err)),
 		}
 	}
@@ -715,7 +715,7 @@ func (o *Ops) checkSystemSSH(ctx context.Context, ui UI) {
 // errNoSSH — на компьютере нет системного OpenSSH.
 var errNoSSH = &Problem{
 	What: "На компьютере нет программы ssh (клиента OpenSSH) — без неё VS Code и долгая задача не подключатся",
-	Do:   "на Windows: Параметры → Система → Дополнительные компоненты → Добавить компонент → «Клиент OpenSSH», затем снова claudebox setup",
+	Do:   "на Windows: Параметры → Система → Дополнительные компоненты → Добавить компонент → «Клиент OpenSSH», затем снова " + Cmd("setup"),
 }
 
 // SystemSSHWorks — системный OpenSSH входит на сервер как «ssh claudebox».
@@ -735,7 +735,7 @@ func (o *Ops) SystemSSHWorks(ctx context.Context) error {
 	if err != nil {
 		return &Problem{
 			What:   "Команда «ssh claudebox» на компьютере не входит на сервер",
-			Do:     "запусти claudebox setup — он перепишет вход и ключ; если не поможет, пришли подробности ниже в чат курса",
+			Do:     "запусти " + Cmd("setup") + " — он перепишет вход и ключ; если не поможет, пришли подробности ниже в чат курса",
 			Detail: strings.TrimSpace(string(out)) + "\n" + err.Error(),
 		}
 	}

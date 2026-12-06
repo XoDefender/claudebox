@@ -87,7 +87,7 @@ func (o *Ops) Check(ctx context.Context) []CheckItem {
 	cfg, _ := o.Store.Load()
 	var items []CheckItem
 	if cfg.Addr == "" {
-		return []CheckItem{{Name: "Связь с сервером", Text: "claudebox на этом компьютере ещё не настроен", Fix: "запусти claudebox setup"}}
+		return []CheckItem{{Name: "Связь с сервером", Text: "claudebox на этом компьютере ещё не настроен", Fix: "запусти " + Cmd("setup")}}
 	}
 	srv, err := o.Connect(ctx)
 	if err != nil {
@@ -100,7 +100,7 @@ func (o *Ops) Check(ctx context.Context) []CheckItem {
 	rtt := time.Since(start)
 	f, err := ServerFacts(ctx, srv, false)
 	if err != nil {
-		items = append(items, CheckItem{Name: "Связь с сервером", Text: "сервер отвечает, но проверка на нём не выполнилась: " + err.Error(), Fix: "запусти claudebox setup"})
+		items = append(items, CheckItem{Name: "Связь с сервером", Text: "сервер отвечает, но проверка на нём не выполнилась: " + err.Error(), Fix: "запусти " + Cmd("setup")})
 		return append(items, o.localItems(ctx, nil)...)
 	}
 	items = append(items, CheckItem{Name: "Связь с сервером", OK: true, Text: fmt.Sprintf("%s, вход по ключу, отклик %d мс", HostOf(cfg.Addr), rtt.Milliseconds())})
@@ -114,9 +114,9 @@ func Verdicts(f Facts) []CheckItem {
 	st := ParseAuth(map[string]string(f))
 	switch {
 	case !st.Installed:
-		items = append(items, CheckItem{Name: "Claude Code", Text: "не установлен на сервере", Fix: "запусти claudebox setup"})
+		items = append(items, CheckItem{Name: "Claude Code", Text: "не установлен на сервере", Fix: "запусти " + Cmd("setup")})
 	case !st.LoggedIn:
-		items = append(items, CheckItem{Name: "Claude Code", Text: st.Version + " установлен, но не вошёл в аккаунт", Fix: "claudebox → «Войти в Claude» (claudebox login)"})
+		items = append(items, CheckItem{Name: "Claude Code", Text: st.Version + " установлен, но не вошёл в аккаунт", Fix: Cmd("login")})
 	default:
 		items = append(items, CheckItem{Name: "Claude Code", OK: true, Text: st.Version + ", вошёл" + AccountSuffix(st.Email)})
 	}
@@ -151,7 +151,7 @@ func Verdicts(f Facts) []CheckItem {
 		}
 		items = append(items, it)
 	} else {
-		items = append(items, CheckItem{Name: "Память", Text: "не удалось узнать", Fix: "запусти claudebox check ещё раз"})
+		items = append(items, CheckItem{Name: "Память", Text: "не удалось узнать", Fix: "запусти " + Cmd("check") + " ещё раз"})
 	}
 
 	if disk := fields(f["disk"]); len(disk) >= 2 {
@@ -164,7 +164,7 @@ func Verdicts(f Facts) []CheckItem {
 		}
 		items = append(items, it)
 	} else {
-		items = append(items, CheckItem{Name: "Место на сервере", Text: "не удалось узнать", Fix: "запусти claudebox check ещё раз"})
+		items = append(items, CheckItem{Name: "Место на сервере", Text: "не удалось узнать", Fix: "запусти " + Cmd("check") + " ещё раз"})
 	}
 
 	if lost := strings.Fields(f["kept_lost"]); len(lost) > 0 {
@@ -185,9 +185,9 @@ func Verdicts(f Facts) []CheckItem {
 
 	tools := CheckItem{Name: "Инструменты на сервере", OK: true, Text: "git, docker, node/npm, tmux, ffmpeg, python3"}
 	if miss := strings.TrimSpace(f["missing_tools"]); miss != "" {
-		tools = CheckItem{Name: "Инструменты на сервере", Text: "нет: " + miss, Fix: "запусти claudebox setup — он доставит недостающее"}
+		tools = CheckItem{Name: "Инструменты на сервере", Text: "нет: " + miss, Fix: "запусти " + Cmd("setup") + " — он доставит недостающее"}
 	} else if f["docker_ok"] != "1" {
-		tools = CheckItem{Name: "Инструменты на сервере", Text: "docker не работает без sudo у пользователя dev", Fix: "запусти claudebox setup"}
+		tools = CheckItem{Name: "Инструменты на сервере", Text: "docker не работает без sudo у пользователя dev", Fix: "запусти " + Cmd("setup")}
 	}
 	items = append(items, tools)
 	return items
@@ -233,24 +233,24 @@ func (o *Ops) localItems(ctx context.Context, f Facts) []CheckItem {
 
 	cli, ok := o.Desktop.FindCode()
 	if !ok {
-		return append(items, CheckItem{Name: "VS Code", Text: "не установлен", Fix: "запусти claudebox setup — он поставит VS Code"})
+		return append(items, CheckItem{Name: "VS Code", Text: "не установлен", Fix: "запусти " + Cmd("setup") + " — он поставит VS Code"})
 	}
 	var problems, fixes []string
 	exts, err := o.Desktop.RunCode(ctx, cli, "--list-extensions")
 	if err != nil || !strings.Contains(strings.ToLower(exts), vscode.RemoteSSH) {
 		problems = append(problems, "нет расширения Remote-SSH")
-		fixes = append(fixes, "claudebox setup")
+		fixes = append(fixes, Cmd("setup"))
 	}
 	if _, _, err := vscode.ApplyFile(o.Desktop.CodeSettingsPath(), vscode.UserManual); err != nil {
 		problems = append(problems, "настройки VS Code не разбираются")
 		fixes = append(fixes, "исправь "+o.Desktop.CodeSettingsPath()+" или допиши руками: "+vscode.UserManual)
 	} else if settingsMissing(o.Desktop.CodeSettingsPath()) {
 		problems = append(problems, "в настройках нет записей claudebox")
-		fixes = append(fixes, "claudebox setup")
+		fixes = append(fixes, Cmd("setup"))
 	}
 	if f != nil && f["vscode_ext"] == "" {
 		problems = append(problems, "расширение Claude Code ещё не на сервере")
-		fixes = append(fixes, "открой проект: claudebox open — VS Code поставит его сам")
+		fixes = append(fixes, "открой проект: "+Cmd("open")+" — VS Code поставит его сам")
 	}
 	if len(problems) == 0 {
 		text := "Remote-SSH на компьютере"

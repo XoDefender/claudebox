@@ -249,7 +249,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	if st := o.authState(ctx, srv); ctx.Err() != nil {
 		return nil, ctx.Err()
 	} else if !st.Installed {
-		return nil, &Problem{What: "Claude Code на сервере не установлен", Do: "запусти claudebox setup"}
+		return nil, &Problem{What: "Claude Code на сервере не установлен", Do: "запусти " + Cmd("setup")}
 	}
 
 	b, err := o.StartBrowser(ctx, srv, ui)
@@ -264,14 +264,14 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 	start := loginTmux + ` kill-server 2>/dev/null || true
 ` + loginTmux + ` new-session -d -s login -x 1000 -y 50 'export PATH="$HOME/.local/bin:$PATH"; claude auth login; sleep 120'`
 	if _, err := server.Output(ctx, srv, start); err != nil {
-		return nil, problem("Не удалось запустить вход Claude Code на сервере", "повтори: claudebox login", err)
+		return nil, problem("Не удалось запустить вход Claude Code на сервере", "повтори: "+Cmd("login"), err)
 	}
 	loginURL, err := waitLoginURL(ctx, srv)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := server.Output(ctx, srv, browserHelper+` open `+server.Quote(url.QueryEscape(loginURL))); err != nil {
-		return nil, problem("Не удалось открыть страницу входа в браузере сервера", "повтори: claudebox login", err)
+		return nil, problem("Не удалось открыть страницу входа в браузере сервера", "повтори: "+Cmd("login"), err)
 	}
 	if err := o.Desktop.OpenURL(b.URL); err != nil {
 		ui.Warn("Открой в браузере компьютера: " + b.URL)
@@ -292,7 +292,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 		_, err = server.Output(ctx, srv, loginTmux+` send-keys -t login -l -- `+server.Quote(code)+` && sleep 0.5 && `+loginTmux+` send-keys -t login Enter`)
 	}
 	if err != nil {
-		return nil, problem("Не удалось передать код входа Claude Code", "повтори: claudebox login", err)
+		return nil, problem("Не удалось передать код входа Claude Code", "повтори: "+Cmd("login"), err)
 	}
 	ui.Note("Код входа передан Claude Code на сервере, проверяю вход…")
 	deadline := time.Now().Add(loginDoneWait)
@@ -305,7 +305,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 		}
 	}
 	pane, _ := server.Output(ctx, srv, loginTmux+` capture-pane -p -J -t login 2>/dev/null || true`)
-	return nil, &Problem{What: "Claude Code не подтвердил вход", Do: "повтори: claudebox login", Detail: strings.TrimSpace(pane)}
+	return nil, &Problem{What: "Claude Code не подтвердил вход", Do: "повтори: " + Cmd("login"), Detail: strings.TrimSpace(pane)}
 }
 
 func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
@@ -326,7 +326,7 @@ func waitLoginURL(ctx context.Context, srv server.Server) (string, error) {
 			return "", err
 		}
 	}
-	return "", &Problem{What: "Claude Code на сервере не выдал ссылку входа", Do: "повтори: claudebox login", Detail: strings.TrimSpace(pane)}
+	return "", &Problem{What: "Claude Code на сервере не выдал ссылку входа", Do: "повтори: " + Cmd("login"), Detail: strings.TrimSpace(pane)}
 }
 
 // challengeWarnAfter — сколько вкладка claude.ai может стоять на проверке
@@ -357,7 +357,7 @@ func waitCallback(ctx context.Context, srv server.Server, ui UI) (Callback, erro
 	}
 	return Callback{}, &Problem{
 		What: fmt.Sprintf("Вход в Claude не завершён за %d минут", int(loginUserWait.Minutes())),
-		Do:   "войти можно позже: claudebox → «Войти в Claude» (или claudebox login)",
+		Do:   "войти можно позже: " + Cmd("login"),
 	}
 }
 

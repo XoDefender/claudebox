@@ -31,10 +31,10 @@ type setupUI struct{ uiAdapter }
 func (u setupUI) AskPassword(host string) (string, error) {
 	pw, err := u.a.t.ReadPassword("  Пароль root сервера " + host + " из письма провайдера (при вводе не отображается): ")
 	if errors.Is(err, ErrNoTTY) {
-		return "", &ops.Problem{What: "Пароль root вводит сам ученик", Do: "запусти claudebox setup в окне терминала (на Windows — PowerShell) и введи пароль там"}
+		return "", &ops.Problem{What: "Пароль root вводит сам ученик", Do: "запусти " + ops.Cmd("setup") + " в окне терминала (на Windows — PowerShell) и введи пароль там"}
 	}
 	if err == nil && pw == "" {
-		return "", &ops.Problem{What: "Пароль не введён", Do: "запусти claudebox setup ещё раз и введи пароль root из письма провайдера"}
+		return "", &ops.Problem{What: "Пароль не введён", Do: "запусти " + ops.Cmd("setup") + " ещё раз и введи пароль root из письма провайдера"}
 	}
 	return pw, err
 }
@@ -89,7 +89,7 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 	}
 	if addr == "" {
 		if !t.tty {
-			return &ops.Problem{What: "Не указан адрес сервера", Do: "claudebox setup <адрес из письма провайдера>"}
+			return &ops.Problem{What: "Не указан адрес сервера", Do: ops.Cmd("setup") + " <адрес из письма провайдера>"}
 		}
 		prompt := "Адрес сервера из письма провайдера (например, 203.0.113.10): "
 		if cfg.Addr != "" {
@@ -119,7 +119,7 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 	if res.LoggedIn {
 		t.OK("Claude Code на сервере вошёл" + ops.AccountSuffix(res.Account) + "; панель Claude Code в VS Code пользуется тем же входом.")
 	} else {
-		t.Warn("В Claude ещё не вошли: claudebox → «Войти в Claude» (или claudebox login).")
+		t.Warn("В Claude ещё не вошли. Войти: " + ops.Cmd("login"))
 	}
 	t.Println("  Меню: " + t.c(cBold, "claudebox") + " — перенести проект, открыть проект, долгая задача, браузер на сервере, проверка.")
 	t.Println("  В терминале с сервером: " + t.c(cBold, "ssh claudebox"))
@@ -142,7 +142,7 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 	}
 	if folder == "" {
 		if !t.tty {
-			return &ops.Problem{What: "Не указана папка проекта", Do: "claudebox move <папка>"}
+			return &ops.Problem{What: "Не указана папка проекта", Do: ops.Cmd("move") + " <папка>"}
 		}
 		t.Note("Выбери папку проекта в открывшемся окне…")
 		f, err := a.ops.Desktop.PickFolder("Выбери папку проекта, которую перенести на сервер")
@@ -172,7 +172,7 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 		} else if !t.tty {
 			return &ops.Problem{
 				What: "Проект «" + plan.Name + "» уже есть на сервере — серверный не тронут",
-				Do:   "открыть серверный: claudebox open " + quoteArg(plan.Name) + "; положить рядом как «" + plan.FreeName + "»: claudebox move " + quoteArg(folder) + " --copy",
+				Do:   "открыть серверный: " + ops.Cmd("open") + " " + quoteArg(plan.Name) + "; положить рядом как «" + plan.FreeName + "»: " + ops.Cmd("move") + " " + quoteArg(folder) + " --copy",
 			}
 		} else {
 			t.Warn("Проект «" + plan.Name + "» уже есть на сервере. Серверный не трогаю.")
@@ -224,7 +224,7 @@ func (a *app) cmdMove(ctx context.Context, args []string) error {
 		return a.ops.OpenInVSCode(ctx, res.Path)
 	}
 	if !t.tty {
-		t.Note("Открыть в VS Code: claudebox open " + quoteArg(name))
+		t.Note("Открыть в VS Code: " + ops.Cmd("open") + " " + quoteArg(name))
 	}
 	return nil
 }
@@ -363,7 +363,7 @@ func (a *app) cmdLogin(ctx context.Context, args []string) error {
 	res, err := a.ops.Login(lctx, srv, uiAdapter{a})
 	if err != nil {
 		if lctx.Err() != nil && ctx.Err() == nil {
-			return &ops.Problem{What: "Вход в Claude прерван", Do: "войти можно в любой момент: claudebox login"}
+			return &ops.Problem{What: "Вход в Claude прерван", Do: "войти можно в любой момент: " + ops.Cmd("login")}
 		}
 		return err
 	}
@@ -391,7 +391,7 @@ func (a *app) cmdAddComputer(ctx context.Context, args []string) error {
 	line := strings.TrimSpace(strings.Join(args, " "))
 	if line == "" {
 		if !t.tty {
-			return &ops.Problem{What: "Не указана строка с ключом", Do: "claudebox add-computer \"ssh-ed25519 …\""}
+			return &ops.Problem{What: "Не указана строка с ключом", Do: ops.Cmd("add-computer") + " \"ssh-ed25519 …\""}
 		}
 		t.Println("  Вставь строку, которую показал claudebox на новом компьютере (начинается с ssh-ed25519):")
 		s, err := t.ReadLine("  > ")

@@ -110,7 +110,7 @@ func problem(what, do string, detail error) *Problem {
 // serverProblem — команда claudebox на сервере не выполнилась (обычно
 // оборвалась связь).
 func serverProblem(what string, err error) *Problem {
-	return problem(what, "проверь связь с сервером (claudebox check) и повтори", err)
+	return problem(what, "проверь связь с сервером ("+Cmd("check")+") и повтори", err)
 }
 
 // configProblem — не читаются или не пишутся свои настройки на компьютере.
@@ -122,7 +122,7 @@ func (o *Ops) configProblem(err error) *Problem {
 // ErrNotSetUp — claudebox на этом компьютере ещё не настроен.
 var ErrNotSetUp = &Problem{
 	What: "claudebox на этом компьютере ещё не настроен",
-	Do:   "запусти claudebox setup и введи адрес и пароль сервера из письма провайдера",
+	Do:   "запусти " + Cmd("setup") + " и введи адрес и пароль сервера из письма провайдера",
 }
 
 // connectSSH входит на настроенный сервер как dev по ключу claudebox.
@@ -136,7 +136,7 @@ func (o *Ops) connectSSH(ctx context.Context) (server.Server, error) {
 	}
 	key, _, err := sshkeys.EnsureKey(o.SSHDir, sshkeys.Comment(o.Hostname))
 	if err != nil {
-		return nil, problem("Не удалось прочитать ключ claudebox в папке "+o.SSHDir, "проверь, что папка доступна, и запусти claudebox setup", err)
+		return nil, problem("Не удалось прочитать ключ claudebox в папке "+o.SSHDir, "проверь, что папка доступна, и запусти "+Cmd("setup"), err)
 	}
 	srv, err := o.DialSSH(ctx, server.DialOptions{Addr: cfg.Addr, User: "dev", Signer: key.Signer, HostKey: savedHostKey(cfg.HostKey)})
 	if err != nil {
@@ -167,13 +167,13 @@ func explainDial(addr string, err error) error {
 	switch {
 	case errors.As(err, &hk):
 		return problem("Отпечаток сервера изменился — если ты не переустанавливал сервер, не продолжай и напиши в чат курса",
-			"если переустанавливал — запусти claudebox setup в окне терминала и ответь «да» на вопрос о переустановке", err)
+			"если переустанавливал — запусти "+Cmd("setup")+" в окне терминала и ответь «да» на вопрос о переустановке", err)
 	case errors.As(err, &un):
 		return problem("Сервер не отвечает по адресу "+host,
 			"проверь адрес в письме провайдера и что сервер включён в панели провайдера", err)
 	case errors.As(err, &auth):
 		return problem("Сервер "+host+" не пускает этот компьютер по ключу claudebox",
-			"запусти claudebox setup: он покажет, как добавить ключ этого компьютера", err)
+			"запусти "+Cmd("setup")+": он покажет, как добавить ключ этого компьютера", err)
 	}
 	return err
 }
@@ -253,7 +253,7 @@ func ensureHelpers(ctx context.Context, srv server.Server) error {
 }
 
 func helpersProblem(err error) *Problem {
-	return problem("Не удалось положить на сервер вспомогательные команды claudebox", "запусти claudebox setup ещё раз", err)
+	return problem("Не удалось положить на сервер вспомогательные команды claudebox", "запусти "+Cmd("setup")+" ещё раз", err)
 }
 
 const tmuxBlock = `# >>> claudebox >>>

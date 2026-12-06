@@ -31,7 +31,7 @@ func (o *Ops) SetupVSCode(ctx context.Context, srv server.Server, ui UI, open bo
 		var err error
 		cli, err = o.Desktop.InstallCode(ctx, func(done, total int64) { ui.Progress("Скачиваю VS Code", done, total) })
 		if err != nil {
-			return nil, problem("Не удалось поставить VS Code", "поставь его с code.visualstudio.com и запусти claudebox setup ещё раз", err)
+			return nil, problem("Не удалось поставить VS Code", "поставь его с code.visualstudio.com и запусти "+Cmd("setup")+" ещё раз", err)
 		}
 		ui.Info("VS Code установлен")
 	}
@@ -40,7 +40,7 @@ func (o *Ops) SetupVSCode(ctx context.Context, srv server.Server, ui UI, open bo
 	if !strings.Contains(strings.ToLower(exts), vscode.RemoteSSH) {
 		ui.Note("Ставлю расширение Remote-SSH…")
 		if _, err := o.Desktop.RunCode(ctx, cli, "--install-extension", vscode.RemoteSSH); err != nil {
-			return nil, problem("Не удалось поставить расширение Remote-SSH в VS Code", "поставь его в VS Code: Расширения → Remote - SSH, и запусти claudebox setup ещё раз", err)
+			return nil, problem("Не удалось поставить расширение Remote-SSH в VS Code", "поставь его в VS Code: Расширения → Remote - SSH, и запусти "+Cmd("setup")+" ещё раз", err)
 		}
 	}
 	ui.Info("Remote-SSH установлен")

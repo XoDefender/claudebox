@@ -12,7 +12,7 @@ import (
 )
 
 // ErrNoProjects — на сервере пока нет проектов.
-var ErrNoProjects = &Problem{What: "На сервере пока нет проектов — перенеси первый", Do: "claudebox → «Перенести проект» (или claudebox move)"}
+var ErrNoProjects = &Problem{What: "На сервере пока нет проектов — перенеси первый", Do: Cmd("move")}
 
 // Projects — проекты на сервере: папки в ~/projects.
 func (o *Ops) Projects(ctx context.Context, srv server.Server) ([]string, error) {
@@ -62,7 +62,7 @@ func (o *Ops) requireProject(ctx context.Context, srv server.Server, name string
 func (o *Ops) OpenInVSCode(ctx context.Context, remotePath string) error {
 	cli, ok := o.Desktop.FindCode()
 	if !ok {
-		return &Problem{What: "VS Code на компьютере не найден", Do: "запусти claudebox setup — он поставит VS Code"}
+		return &Problem{What: "VS Code на компьютере не найден", Do: "запусти " + Cmd("setup") + " — он поставит VS Code"}
 	}
 	if _, err := o.Desktop.RunCode(ctx, cli, "--remote", "ssh-remote+"+vscode.HostAlias, remotePath); err != nil {
 		return problem("VS Code не открылся", "открой VS Code сам: Remote-SSH → claudebox → "+remotePath, err)

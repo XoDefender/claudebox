@@ -205,8 +205,8 @@ func TestSetupClaudeConfigOnlyFirstTime(t *testing.T) {
 	if read(t, onServer) != "# новее, на сервере\n" {
 		t.Fatal("повторная настройка затёрла серверную настройку")
 	}
-	if !strings.Contains(strings.Join(ui.lines, "\n"), "Перенести настройку Claude") {
-		t.Fatalf("нет подсказки про меню: %v", ui.lines)
+	if !strings.Contains(strings.Join(ui.lines, "\n"), "Перенести: "+Cmd("sync-claude")) {
+		t.Fatalf("нет готовой команды переноса: %v", ui.lines)
 	}
 
 	// Из меню перенос работает как раньше.
