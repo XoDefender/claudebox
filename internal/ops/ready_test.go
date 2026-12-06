@@ -19,7 +19,7 @@ func TestVerifyClaude(t *testing.T) {
 		{"ответил", `[ "$1" = -p ] && echo "Готово"`, true, ""},
 		{"пустой ответ", `exit 0`, false, Cmd("check")},
 		{"вход истёк", `echo "Invalid API key · Please run /login" >&2; exit 1`, false, "войди в Claude заново"},
-		{"страна закрыта", `echo "API Error: 403 forbidden: Request not allowed" ; exit 1`, false, "другую локацию"},
+		{"страна закрыта", `echo "API Error: 403 forbidden: Request not allowed" ; exit 1`, false, "локацию сервера"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

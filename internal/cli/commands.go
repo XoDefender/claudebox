@@ -520,11 +520,12 @@ func (a *app) printFirstSteps() {
 // missingText — чего не хватает, чтобы Claude заработал: коротко для
 // строки над меню, заголовок и что сделать — для финала (дальше — команда
 // claudebox start).
-var missingText = map[ops.Missing]struct{ header, title, next string }{
-	ops.MissingAccount:      {"аккаунта Claude нет", "Аккаунт Claude ещё не создан.", "Создай его и оформи подписку Pro или Max в браузере сервера — его откроет команда: "},
-	ops.MissingSubscription: {"аккаунт есть, подписки нет", "Осталось одно: подписка Claude Pro или Max.", "Оформи её, когда будешь готов, затем: "},
-	ops.MissingLogin:        {"аккаунт есть, Claude не вошёл", "Вход Claude Code не завершён.", "Продолжить: "},
-	ops.MissingCheck:        {"Claude вошёл, но не ответил", "Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше.", "Повторить: "},
+var missingText = map[ops.Missing]struct{ header, title, next, cmd string }{
+	ops.MissingAccount:      {"аккаунта Claude нет", "Аккаунт Claude ещё не создан.", "Создай его и оформи подписку Pro или Max в браузере сервера — его откроет команда: ", "start"},
+	ops.MissingSubscription: {"аккаунт есть, подписки нет", "Осталось одно: подписка Claude Pro или Max.", "Оформи её, когда будешь готов, затем: ", "start"},
+	ops.MissingLogin:        {"аккаунт есть, Claude не вошёл", "Вход Claude Code не завершён.", "Продолжить: ", "start"},
+	ops.MissingCheck:        {"Claude вошёл, но не ответил", "Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше.", "Повторить: ", "start"},
+	ops.MissingRegion:       {"Claude не пускает адрес сервера", "Claude не пускает адрес этого сервера — входом и подпиской это не лечится.", "Смени локацию сервера в панели провайдера или возьми сервер у другого провайдера (страны, где Claude доступен, — anthropic.com/supported-countries), затем: ", "setup"},
 }
 
 // printMissing — чего не хватает, чтобы Claude заработал, и одна команда.
@@ -535,7 +536,7 @@ func (a *app) printMissing(m ops.Missing) {
 		txt = missingText[ops.MissingLogin]
 	}
 	t.Println(t.c(cYell+cBold, txt.title))
-	t.Println("  " + txt.next + t.c(cBold, ops.Cmd("start")))
+	t.Println("  " + txt.next + t.c(cBold, ops.Cmd(txt.cmd)))
 }
 
 func (a *app) cmdSync(ctx context.Context, args []string) error {

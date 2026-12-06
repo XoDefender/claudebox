@@ -16,8 +16,29 @@ const verifyPrompt = "Ответь одним словом: готово"
 var verifyWait = 3 * time.Minute
 
 // VerifyClaude задаёт Claude на сервере настоящий короткий вопрос (от имени
-// dev). nil — Claude ответил.
+// dev). nil — Claude ответил. Итог запоминается для строки над меню.
 func (o *Ops) VerifyClaude(ctx context.Context, srv server.Server) error {
+	err := verifyClaude(ctx, srv)
+	if ctx.Err() == nil {
+		o.rememberMissing(verifyMissing(err))
+	}
+	return err
+}
+
+// verifyMissing — чего не хватает по итогу проверочного вопроса.
+func verifyMissing(err error) Missing {
+	switch {
+	case err == nil:
+		return ""
+	case IsNoSubscription(err):
+		return MissingSubscription
+	case IsRegionBlocked(err):
+		return MissingRegion
+	}
+	return MissingCheck
+}
+
+func verifyClaude(ctx context.Context, srv server.Server) error {
 	vctx, cancel := context.WithTimeout(ctx, verifyWait)
 	defer cancel()
 	out, err := server.Output(vctx, srv, `export PATH="$HOME/.local/bin:$PATH"; cd "$HOME"
@@ -40,19 +61,14 @@ else claude -p `+server.Quote(verifyPrompt)+` </dev/null 2>&1; fi`)
 	if NoSubscriptionText(answer) {
 		return noSubscription(answer)
 	}
-	return &Problem{What: "Claude на сервере не ответил на проверочный вопрос", Do: verifyAdvice(answer), Detail: detail}
-}
-
-// verifyAdvice — что делать, по словам Claude Code в ответе.
-func verifyAdvice(answer string) string {
 	a := strings.ToLower(answer)
 	switch {
 	case containsAny(a, "/login", "not logged in", "log in", "login", "oauth", "api key", "authentication", "401", "unauthorized"):
-		return "войди в Claude заново: " + Cmd("login")
+		return &Problem{What: "Claude на сервере не ответил на проверочный вопрос: вход Claude Code не действует", Do: "войди в Claude заново: " + Cmd("login"), Detail: detail}
 	case containsAny(a, "not available", "unsupported", "region", "country", "403", "forbidden"):
-		return "Claude не пускает адрес этого сервера — выбери другую локацию или провайдера"
+		return &RegionBlockedError{&Problem{What: "Claude на сервере не ответил на проверочный вопрос: Claude не пускает адрес этого сервера", Do: regionAdvice, Detail: detail}}
 	}
-	return "проверь, что не так: " + Cmd("check") + "; потом войди заново: " + Cmd("login")
+	return &Problem{What: "Claude на сервере не ответил на проверочный вопрос", Do: "проверь, что не так: " + Cmd("check") + "; потом повтори: " + Cmd("start"), Detail: detail}
 }
 
 func containsAny(s string, subs ...string) bool {

@@ -18,6 +18,7 @@ const (
 	MissingSubscription Missing = "subscription" // нет подписки Pro или Max
 	MissingLogin        Missing = "login"        // вход Claude Code не завершён
 	MissingCheck        Missing = "check"        // Claude Code вошёл, но не ответил
+	MissingRegion       Missing = "region"       // Claude не пускает адрес сервера
 )
 
 // StartUI — что нужно этапам начала работы от вызывающего.
@@ -38,7 +39,8 @@ type PaidUI interface {
 	ConfirmPaid(question string) bool
 }
 
-// StartResult — итог начала работы.
+// StartResult — итог начала работы. Есть и при ошибке этапа (кроме отмены
+// всей команды): Missing тогда говорит, чего не хватает.
 type StartResult struct {
 	Ready   bool    // Claude на сервере ответил на проверочный вопрос
 	Account string  // аккаунт Claude
@@ -55,19 +57,44 @@ const startRounds = 3
 // что прерванный этап продолжается с того же места.
 func (o *Ops) Start(ctx context.Context, srv server.Server, ui StartUI) (*StartResult, error) {
 	res, err := o.stages(ctx, srv, ui)
-	if res != nil {
-		o.rememberSubscription(res)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
+	if res == nil {
+		res = &StartResult{}
+	}
+	if err != nil && res.Missing == "" {
+		res.Ready = false
+		res.Missing = o.missingAfter(ctx, srv, err)
+	}
+	o.rememberMissing(res.Missing)
 	return res, err
 }
 
-// rememberSubscription запоминает для строки над меню, кончилось ли дело
-// отсутствием подписки.
-func (o *Ops) rememberSubscription(res *StartResult) {
-	no := !res.Ready && res.Missing == MissingSubscription
+// missingAfter — чего не хватает, когда этап остановился ошибкой: по самой
+// ошибке, статусу Claude Code и запомненному аккаунту.
+func (o *Ops) missingAfter(ctx context.Context, srv server.Server, err error) Missing {
+	switch {
+	case IsNoSubscription(err):
+		return MissingSubscription
+	case IsRegionBlocked(err):
+		return MissingRegion
+	}
+	if o.authState(ctx, srv).LoggedIn {
+		return MissingCheck
+	}
+	if cfg, _ := o.Store.Load(); !cfg.ClaudeAccount {
+		return MissingAccount
+	}
+	return MissingLogin
+}
+
+// rememberMissing запоминает для строки над меню, чего не хватало в
+// последний раз ("" — Claude ответил).
+func (o *Ops) rememberMissing(m Missing) {
 	o.updateConfig(func(c *config.Config) bool {
-		changed := c.NoSubscription != no
-		c.NoSubscription = no
+		changed := c.ClaudeMissing != string(m)
+		c.ClaudeMissing = string(m)
 		return changed
 	})
 }
@@ -87,6 +114,7 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI) (*Start
 		if !st.LoggedIn {
 			lctx, cancel := ui.Interruptible(ctx)
 			lr, err := o.loginFlow(lctx, srv, ui)
+			interrupted := lctx.Err() != nil // до cancel: после него контекст отменён всегда
 			cancel()
 			switch {
 			case err == nil:
@@ -98,7 +126,7 @@ func (o *Ops) stages(ctx context.Context, srv server.Server, ui StartUI) (*Start
 				return nil, ctx.Err()
 			case IsNoSubscription(err):
 				needSub = true
-			case lctx.Err() != nil:
+			case interrupted:
 				// Прерван: аккаунт или вход — с чего продолжать в следующий раз.
 				if cfg, _ := o.Store.Load(); !cfg.ClaudeAccount {
 					res.Missing = MissingAccount

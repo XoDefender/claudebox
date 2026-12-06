@@ -214,22 +214,18 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	ui.Step(5, total, SetupSteps[4])
 	// SetupUI не ждёт оплаты (не PaidUI) — без подписки этап кончится сразу.
 	sr, err := o.Start(ctx, conn, ui)
-	switch {
-	case err == nil:
-		res.StartResult = *sr
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		return nil, ctx.Err()
-	default:
-		ui.Warn(err.Error())
-		res.Missing = MissingLogin
 	}
+	if err != nil {
+		// Остановка этапа установку не прерывает: чего не хватает, скажет финал.
+		ui.Warn(err.Error())
+	}
+	res.StartResult = *sr
 	if st := o.authState(ctx, conn); st.LoggedIn {
 		res.LoggedIn = true
 		if res.Account == "" {
 			res.Account = st.Email
-		}
-		if !res.Ready && res.Missing == MissingLogin {
-			res.Missing = MissingCheck
 		}
 	}
 	if res.Ready {

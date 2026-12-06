@@ -32,10 +32,11 @@ type Config struct {
 	// ClaudeAccount — аккаунт Claude есть: ученик хоть раз дошёл до страницы
 	// чата claude.ai в браузере сервера (или Claude Code на сервере вошёл).
 	ClaudeAccount bool `json:"claude_account,omitempty"`
-	// NoSubscription — последний claudebox start (или установка) кончился
-	// тем, что у аккаунта нет подписки. Только для строки над меню: этапы
+	// ClaudeMissing — чем кончились последние этапы claudebox start (или
+	// установки) и проверочный вопрос: чего не хватало, чтобы Claude
+	// заработал; "" — Claude ответил. Только для строки над меню: этапы
 	// claudebox start выясняются заново.
-	NoSubscription bool `json:"no_subscription,omitempty"`
+	ClaudeMissing string `json:"claude_missing,omitempty"`
 }
 
 // Store читает и пишет config.json в папке Dir.

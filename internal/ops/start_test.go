@@ -227,7 +227,13 @@ func TestMissingForHeader(t *testing.T) {
 		{free, config.Config{ClaudeAccount: true}, MissingSubscription},
 		{out, config.Config{}, MissingAccount},
 		{out, config.Config{ClaudeAccount: true}, MissingLogin},
-		{out, config.Config{ClaudeAccount: true, NoSubscription: true}, MissingSubscription},
+		{out, config.Config{ClaudeAccount: true, ClaudeMissing: "subscription"}, MissingSubscription},
+		// Статус не назвал план, а проверочный вопрос получил отказ.
+		{AuthState{Installed: true, LoggedIn: true}, config.Config{ClaudeAccount: true, ClaudeMissing: "subscription"}, MissingSubscription},
+		{in, config.Config{ClaudeAccount: true, ClaudeMissing: "check"}, MissingCheck},
+		{out, config.Config{ClaudeMissing: "region"}, MissingRegion},
+		// Вошёл заново после «не ответил» — прежний итог устарел.
+		{out, config.Config{ClaudeAccount: true, ClaudeMissing: "check"}, MissingLogin},
 	}
 	for _, c := range cases {
 		if got := missingFor(c.st, c.cfg); got != c.want {
@@ -247,15 +253,61 @@ func TestStartRemembersNoSubscription(t *testing.T) {
 	if _, err := e.ops.Start(context.Background(), e.srv, &recUI{}); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, _ := e.ops.Store.Load(); !cfg.NoSubscription {
-		t.Fatal("«нет подписки» не запомнено")
+	if cfg, _ := e.ops.Store.Load(); cfg.ClaudeMissing != string(MissingSubscription) {
+		t.Fatalf("«нет подписки» не запомнено: %q", cfg.ClaudeMissing)
 	}
 	e.plan = "max"
 	e.setLoggedIn(t, "max")
 	if res, err := e.ops.Start(context.Background(), e.srv, startTestUI{recUI: &recUI{}}); err != nil || !res.Ready {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
-	if cfg, _ := e.ops.Store.Load(); cfg.NoSubscription {
-		t.Fatal("«нет подписки» не забыто")
+	if cfg, _ := e.ops.Store.Load(); cfg.ClaudeMissing != "" {
+		t.Fatalf("«нет подписки» не забыто: %q", cfg.ClaudeMissing)
+	}
+}
+
+// К15, К48: этап остановился ошибкой — итог всё равно говорит, чего не
+// хватает (по ошибке, статусу и запомненному аккаунту), и запоминается.
+func TestStartMissingAfterStop(t *testing.T) {
+	cases := []struct {
+		name    string
+		account bool  // аккаунт на claude.ai уже был
+		loginIn bool  // Claude Code при этом вошёл
+		err     error // чем кончился вход
+		want    Missing
+	}{
+		{"ожидание аккаунта истекло", false, false, &Problem{What: "Вход на claude.ai не завершён за 30 минут"}, MissingAccount},
+		{"вход Claude Code не подтвердился", true, false, &Problem{What: "Claude Code не подтвердил вход"}, MissingLogin},
+		{"Claude не пускает адрес", false, false, &RegionBlockedError{&Problem{What: "страна закрыта"}}, MissingRegion},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newStartEnv(t, "max")
+			e.ops.loginFlow = func(ctx context.Context, srv server.Server, ui UI) (*LoginResult, error) {
+				if c.account {
+					e.ops.rememberAccount()
+				}
+				return nil, c.err
+			}
+			res, err := e.ops.Start(context.Background(), e.srv, startTestUI{recUI: &recUI{}})
+			if err == nil || res == nil || res.Ready || res.Missing != c.want {
+				t.Fatalf("res=%+v err=%v, ждали %q", res, err, c.want)
+			}
+			if cfg, _ := e.ops.Store.Load(); cfg.ClaudeMissing != string(c.want) {
+				t.Fatalf("запомнено %q", cfg.ClaudeMissing)
+			}
+		})
+	}
+	// Вошёл, но проверочный вопрос не прошёл — «вошёл, но не ответил».
+	e := newStartEnv(t, "max")
+	e.setLoggedIn(t, "max")
+	fakeBin(t, e.srv, "claude", `case "$1" in
+--version) echo "2.0.0 (Claude Code)" ;;
+auth) echo '{"loggedIn": true, "email": "me@example.com", "subscriptionType": "max"}' ;;
+-p) echo "Internal error"; exit 1 ;;
+esac`)
+	res, err := e.ops.Start(context.Background(), e.srv, startTestUI{recUI: &recUI{}})
+	if err == nil || res == nil || res.Missing != MissingCheck {
+		t.Fatalf("не ответил: res=%+v err=%v", res, err)
 	}
 }

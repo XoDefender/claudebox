@@ -257,6 +257,21 @@ type NoSubscriptionError struct{ *Problem }
 
 func (e *NoSubscriptionError) Unwrap() error { return e.Problem }
 
+// regionAdvice — что делать, когда Claude не пускает адрес сервера.
+const regionAdvice = "смени локацию сервера в панели провайдера или возьми сервер у другого провайдера; страны, где Claude доступен, — на anthropic.com/supported-countries"
+
+// RegionBlockedError — Claude не пускает адрес сервера (страна или сеть
+// провайдера): входом и подпиской это не лечится, нужен другой сервер.
+type RegionBlockedError struct{ *Problem }
+
+func (e *RegionBlockedError) Unwrap() error { return e.Problem }
+
+// IsRegionBlocked — остановка из-за того, что Claude не пускает адрес сервера.
+func IsRegionBlocked(err error) bool {
+	var e *RegionBlockedError
+	return errors.As(err, &e)
+}
+
 // IsNoSubscription — остановка из-за того, что у аккаунта нет подписки.
 func IsNoSubscription(err error) bool {
 	var e *NoSubscriptionError
@@ -335,7 +350,7 @@ func (o *Ops) Login(ctx context.Context, srv server.Server, ui UI) (*LoginResult
 		return nil, ctx.Err()
 	}
 	if reach.Blocked != "" {
-		return nil, &Problem{What: reachMessage(reach.Blocked), Do: "смени локацию сервера в панели провайдера или возьми сервер у другого провайдера; страны, где Claude доступен, — на anthropic.com/supported-countries"}
+		return nil, &RegionBlockedError{&Problem{What: reachMessage(reach.Blocked), Do: regionAdvice}}
 	}
 	if !reach.Checked {
 		ui.Warn("Сервер не смог связаться с Anthropic — проверить доступ заранее не вышло, пробую войти")
