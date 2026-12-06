@@ -195,7 +195,7 @@ docker port vpn`)
 		t.Fatal(err)
 	}
 	t.Logf("настройка заняла %s", time.Since(start).Round(time.Second))
-	if res.LoggedIn {
+	if res.LoggedIn || res.Ready {
 		t.Error("вход в Claude не мог пройти без человека")
 	}
 

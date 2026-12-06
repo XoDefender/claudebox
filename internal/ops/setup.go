@@ -40,6 +40,7 @@ type SetupResult struct {
 	Addr     string
 	Account  string // аккаунт Claude, если вход есть
 	LoggedIn bool
+	Ready    bool // Claude на сервере ответил на проверочный вопрос
 	LogPath  string
 }
 
@@ -234,6 +235,20 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 		} else {
 			res.LoggedIn, res.Account = true, lr.Email
 			ui.Info("Claude Code на сервере вошёл" + AccountSuffix(lr.Email))
+		}
+	}
+	if res.LoggedIn {
+		// «Готово» — только после ответа Claude: он подтверждает вход,
+		// подписку и страну разом.
+		ui.Note("Проверяю, что Claude на сервере отвечает…")
+		if err := o.VerifyClaude(ctx, conn); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			ui.Warn(err.Error())
+		} else {
+			res.Ready = true
+			ui.Info("Claude на сервере отвечает")
 		}
 	}
 

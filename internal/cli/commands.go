@@ -111,14 +111,21 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 		return err
 	}
 	t.Println()
-	t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + ops.HostOf(res.Addr) + " — рабочее место с Claude Code.")
-	if res.LoggedIn {
-		t.OK("Claude Code на сервере вошёл" + ops.AccountSuffix(res.Account) + "; панель Claude Code в VS Code пользуется тем же входом.")
+	// «Готово» — только когда Claude на сервере ответил. На сервер ученик не
+	// заходит, поэтому про ssh здесь ни слова.
+	if res.Ready {
+		t.Println(t.c(cGreen+cBold, "Готово.") + " Сервер " + ops.HostOf(res.Addr) + " — рабочее место с Claude Code; Claude отвечает" + ops.AccountSuffix(res.Account) + ".")
+		t.Println("  Панель Claude Code в VS Code на сервере пользуется тем же входом.")
 	} else {
-		t.Warn("В Claude ещё не вошли. Войти: " + ops.Cmd("login"))
+		t.Println(t.c(cYell+cBold, "Сервер "+ops.HostOf(res.Addr)+" готов, но Claude на нём ещё не работает."))
+		if res.LoggedIn {
+			t.Println("  Claude Code вошёл, но не ответил на проверочный вопрос — что не так, написано выше.")
+		} else {
+			t.Println("  Claude Code ещё не вошёл в аккаунт.")
+		}
+		t.Println("  Войти: " + t.c(cBold, ops.Cmd("login")))
 	}
-	t.Println("  Меню: " + t.c(cBold, "claudebox") + " — перенести проект, открыть проект, долгая задача, браузер на сервере, проверка.")
-	t.Println("  В терминале с сервером: " + t.c(cBold, "ssh claudebox"))
+	t.Println("  Меню: " + t.c(cBold, ops.Cmd("")) + " — перенести проект, открыть проект, долгая задача, браузер на сервере, проверка.")
 	t.Println(t.c(cDim, "  Журнал установки: "+res.LogPath))
 	return nil
 }
@@ -363,7 +370,12 @@ func (a *app) cmdLogin(ctx context.Context, args []string) error {
 		}
 		return err
 	}
-	a.t.OK("Claude Code на сервере вошёл" + ops.AccountSuffix(res.Email) + ". Панель Claude Code в VS Code на сервере пользуется тем же входом.")
+	a.t.OK("Claude Code на сервере вошёл" + ops.AccountSuffix(res.Email))
+	a.t.Note("Проверяю, что Claude на сервере отвечает…")
+	if err := a.ops.VerifyClaude(ctx, srv); err != nil {
+		return err
+	}
+	a.t.OK("Claude на сервере отвечает. Панель Claude Code в VS Code на сервере пользуется тем же входом.")
 	return nil
 }
 
