@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -63,6 +64,7 @@ type dialScript struct {
 	calls []string
 	key   ssh.PublicKey
 	fn    func(o server.DialOptions, n int) error
+	prep  func(l *server.Local) // готовит «сервер» перед входом
 }
 
 func (d *dialScript) dial(ctx context.Context, o server.DialOptions) (server.Server, error) {
@@ -88,6 +90,9 @@ func (d *dialScript) dial(ctx context.Context, o server.DialOptions) (server.Ser
 		return nil, err
 	}
 	l, _ := server.NewLocal(dir)
+	if d.prep != nil {
+		d.prep(l)
+	}
 	return l, nil
 }
 
@@ -140,6 +145,27 @@ func TestConnectForSetupByPassword(t *testing.T) {
 	_, primary, err := o.connectForSetup(context.Background(), cfg.Addr, key, &cfg, ui)
 	if err != nil || !primary || ui.asked != 1 {
 		t.Fatalf("err=%v primary=%v asked=%d calls=%v", err, primary, ui.asked, d.calls)
+	}
+}
+
+// Второй компьютер на сервере, который пускает root по паролю: сервер уже
+// настраивал claudebox — компьютер не первый и настройку Claude не переносит.
+func TestConnectForSetupByPasswordSetUpBefore(t *testing.T) {
+	d := &dialScript{key: hostKey(t), fn: func(o server.DialOptions, n int) error {
+		if o.User == "root" && o.Password == "secret" {
+			return nil
+		}
+		return authFail(true)
+	}, prep: func(l *server.Local) {
+		devHome := filepath.Join(l.Home, "dev")
+		os.MkdirAll(filepath.Join(devHome, ".claudebox", "bin"), 0o755)
+		os.WriteFile(filepath.Join(l.Bin, "getent"), []byte("#!/bin/bash\necho 'dev:x:1000:1000::"+devHome+":/bin/bash'\n"), 0o755)
+	}}
+	o, key := setupEnv(t, d)
+	cfg := config.Config{Addr: "203.0.113.10:22"}
+	_, primary, err := o.connectForSetup(context.Background(), cfg.Addr, key, &cfg, &recUI{password: "secret"})
+	if err != nil || primary {
+		t.Fatalf("err=%v primary=%v — второй компьютер считается первым", err, primary)
 	}
 }
 

@@ -217,23 +217,20 @@ docker port vpn`)
 		t.Logf("%s → %s", c, firstLine(run(c)))
 	}
 
-	// К3: вход по паролю и root по SSH выключены.
+	// К3: вход root по паролю claudebox не трогает (им пользуются панели вроде
+	// Amnezia); брошенные соединения sshd закрывает.
 	cfg, _ := o.Store.Load()
 	hk := savedHostKey(cfg.HostKey)
-	if _, err := server.DialSSH(ctx, server.DialOptions{Addr: addr, User: "root", Password: livePassword, HostKey: hk}); err == nil {
-		t.Error("root по паролю всё ещё входит")
+	if root, err := server.DialSSH(ctx, server.DialOptions{Addr: addr, User: "root", Password: livePassword, HostKey: hk}); err != nil {
+		t.Errorf("root по паролю больше не входит: %v", err)
 	} else {
-		var auth *server.AuthError
-		if !errors.As(err, &auth) || auth.PasswordOffered {
-			t.Errorf("сервер всё ещё предлагает пароль: %v", err)
-		}
+		root.Close()
 	}
-	key, _, _ := sshkeys.EnsureKey(o.SSHDir, "x")
-	if _, err := server.DialSSH(ctx, server.DialOptions{Addr: addr, User: "root", Signer: key.Signer, HostKey: hk}); err == nil {
-		t.Error("root по ключу входит")
-	}
-	eff := run("sudo sshd -T | grep -Ei '^(passwordauthentication|permitrootlogin|kbdinteractiveauthentication) '")
+	eff := run("sudo sshd -T | grep -Ei '^(passwordauthentication|permitrootlogin|clientaliveinterval|clientalivecountmax) '")
 	t.Logf("sshd: %s", strings.ReplaceAll(eff, "\n", "; "))
+	if !strings.Contains(eff, "clientaliveinterval 30") {
+		t.Errorf("брошенные соединения не закрываются: %s", eff)
+	}
 
 	// К3 со стороны компьютера: системный ssh с записанными config и known_hosts.
 	if _, err := exec.LookPath("ssh"); err == nil {
@@ -326,31 +323,25 @@ systemctl restart docker && docker start pg app >/dev/null`)
 		t.Errorf("контейнеры ученика не пережили повторную настройку: %s", names)
 	}
 
-	// К36: второй компьютер — пароль не принимается, ключ добавляет первый.
+	// К36: второй компьютер входит по паролю root; сервер уже настроен —
+	// компьютер не первый, его ключ дописан к ключам dev.
 	comp2 := t.TempDir()
 	o2 := liveOps(t, comp2)
 	key2, _, _ := sshkeys.EnsureKey(o2.SSHDir, sshkeys.Comment(o2.Hostname))
-	done := make(chan error, 1)
-	go func() {
-		waits := int32(1) // ожидание ключа — до конца, вход в Claude — прерван
-		_, err := o2.Setup(ctx, addr, liveUI{t: t, waits: &waits})
-		done <- err
-	}()
-	time.Sleep(8 * time.Second)
-	if added, _, err := o.AddComputer(ctx, dev, key2.Public); err != nil || !added {
-		t.Fatalf("добавить компьютер: %v %v", added, err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("второй компьютер: %v", err)
-		}
-	case <-time.After(15 * time.Minute):
-		t.Fatal("второй компьютер не дождался ключа")
+	if _, err := o2.Setup(ctx, addr, liveUI{t: t}); err != nil {
+		t.Fatalf("второй компьютер: %v", err)
 	}
 	c2, _ := o2.Store.Load()
 	if c2.Primary {
 		t.Error("второй компьютер считается первым")
+	}
+	if n := run("grep -cF " + server.Quote(strings.Fields(key2.Public)[1]) + " ~/.ssh/authorized_keys"); n != "1" {
+		t.Errorf("ключ второго компьютера в authorized_keys %s раз", n)
+	}
+	// Там, где вход по паролю выключен, ключ добавляет подключённый компьютер.
+	key3, _, _ := sshkeys.EnsureKey(t.TempDir(), "third")
+	if added, _, err := o.AddComputer(ctx, dev, key3.Public); err != nil || !added {
+		t.Fatalf("добавить компьютер: %v %v", added, err)
 	}
 	_ = vps
 }

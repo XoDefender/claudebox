@@ -12,10 +12,10 @@ import (
 //go:embed server-setup.sh
 var ServerSetup string
 
-// Harden — выключение входа по паролю и входа root.
+// SSHKeepalive — закрытие брошенных соединений в sshd.
 //
-//go:embed harden.sh
-var Harden string
+//go:embed sshd-keepalive.sh
+var SSHKeepalive string
 
 // ReceiveProject — приём проекта (поток tar на входе).
 //

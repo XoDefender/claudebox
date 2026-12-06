@@ -55,7 +55,7 @@ func (u setupUI) AskPassword(host string) (string, error) {
 func (u setupUI) ShowNewComputerKey(addCmd, consoleCmd string) {
 	t := u.a.t
 	t.Println()
-	t.Warn("Сервер уже настроен и не принимает пароль — значит, это новый компьютер.")
+	t.Warn("Сервер не принимает пароль: вход по паролю на нём выключен. Ключ этого компьютера надо добавить.")
 	t.Println("  Скопируй команду и вставь её в терминал на компьютере, который уже подключён к серверу:")
 	t.Println()
 	t.Println("     " + t.c(cCyan, addCmd))

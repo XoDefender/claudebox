@@ -166,7 +166,7 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	conn.Close()
 	dev, err := o.DialSSH(ctx, server.DialOptions{Addr: addr, User: "dev", Signer: key.Signer, HostKey: savedHostKey(cfg.HostKey)})
 	if err != nil {
-		return nil, problem("Не удалось войти на сервер как dev по ключу claudebox — вход по паролю оставлен рабочим",
+		return nil, problem("Не удалось войти на сервер как dev по ключу claudebox",
 			"запусти "+Cmd("setup")+" ещё раз; если повторится — пришли в чат курса подробности ниже", err)
 	}
 	conn = dev
@@ -175,10 +175,9 @@ func (o *Ops) Setup(ctx context.Context, addrInput string, ui SetupUI) (*SetupRe
 	if err := o.writeLocalSSH(ctx, conn, &cfg, ui); err != nil {
 		return nil, err
 	}
-	if err := o.harden(ctx, conn, logf); err != nil {
-		return nil, err
+	if err := o.sshKeepalive(ctx, conn, logf); err != nil {
+		ui.Warn(err.Error())
 	}
-	ui.Info("Вход по паролю и вход root по SSH выключены — на сервер можно войти только по ключу")
 	o.checkSystemSSH(ctx, ui)
 
 	if err := ensureHelpers(ctx, conn); err != nil {
@@ -290,9 +289,10 @@ func AccountSuffix(email string) string {
 }
 
 // connectForSetup входит на сервер: сначала по ключу (повторная настройка),
-// затем по паролю root. Если сервер пароль не принимает — он уже настроен
-// другим компьютером: показываем ключ этого компьютера и ждём, пока его
-// добавят. primary — вход был по паролю root (первый компьютер).
+// затем по паролю root. Если сервер пароль не принимает (вход по паролю
+// выключил ученик или прежняя версия claudebox) — показываем ключ этого
+// компьютера и ждём, пока его добавят. primary — вход по паролю root на
+// сервер, который claudebox ещё не настраивал (первый компьютер).
 func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key, cfg *config.Config, ui SetupUI) (server.Server, bool, error) {
 	hostKey := savedHostKey(cfg.HostKey)
 	seen := func(k ssh.PublicKey) {
@@ -342,7 +342,7 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 	srv, err := dial("root", pw, false)
 	if err == nil {
 		ui.Info("Вошёл на сервер " + HostOf(addr) + " как root по паролю")
-		return srv, true, nil
+		return srv, !setUpBefore(ctx, srv), nil
 	}
 	var auth *server.AuthError
 	if !errors.As(err, &auth) {
@@ -384,6 +384,13 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 			return nil, false, explainDial(addr, err)
 		}
 	}
+}
+
+// setUpBefore — сервер уже настраивал claudebox (у dev есть его помощники):
+// значит, это второй компьютер, и настройку Claude он сам не переносит.
+func setUpBefore(ctx context.Context, srv server.Server) bool {
+	_, err := server.Output(ctx, srv, `d="$(getent passwd dev | cut -d: -f6)" && [ -n "$d" ] && [ -d "$d/.claudebox/bin" ]`)
+	return err == nil
 }
 
 // OSInfo — система сервера.
@@ -687,23 +694,24 @@ func (o *Ops) writeLocalSSH(ctx context.Context, conn server.Server, cfg *config
 	return nil
 }
 
-// harden выключает вход по паролю и вход root — только после входа по ключу.
-func (o *Ops) harden(ctx context.Context, conn server.Server, logf *os.File) error {
-	hardened := false
+// sshKeepalive настраивает sshd закрывать брошенные соединения. Вход root и
+// вход по паролю не трогает.
+func (o *Ops) sshKeepalive(ctx context.Context, conn server.Server, logf *os.File) error {
+	done := false
 	ev := &events{
 		log: func(l string) { fmt.Fprintln(logf, l) },
 		on: func(name, arg string) {
 			fmt.Fprintln(logf, "@@"+name, arg)
-			if name == "hardened" {
-				hardened = true
+			if name == "keepalive" {
+				done = true
 			}
 		},
 	}
-	err := runAsRoot(ctx, conn, scripts.Harden, nil, ev)
-	if err != nil || !hardened {
+	err := runAsRoot(ctx, conn, scripts.SSHKeepalive, nil, ev)
+	if err != nil || !done {
 		return &Problem{
-			What:   "Не удалось выключить вход по паролю на сервере — сервер пока открыт для подбора пароля",
-			Do:     "запусти " + Cmd("setup") + " ещё раз",
+			What:   "Не удалось настроить SSH на сервере закрывать брошенные соединения — туннель к браузеру может держаться дольше",
+			Do:     "работать можно; чтобы поправить — запусти " + Cmd("setup") + " ещё раз",
 			Detail: strings.TrimSpace(ev.Tail(10) + "\n" + fmt.Sprint(err)),
 		}
 	}
