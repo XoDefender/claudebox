@@ -7,8 +7,8 @@
 # downloaded script without charset as Latin-1, and Cyrillic would break.
 #
 # Puts claudebox.exe into %LOCALAPPDATA%\Programs\claudebox (no administrator
-# rights), adds the folder to the user PATH and runs the server setup.
-# Running the command again updates the program.
+# rights), adds the folder to the user PATH and launches claudebox (mode
+# selection or menu). Running the command again updates the program.
 #
 # Variables: CLAUDEBOX_BASE_URL (where builds come from), CLAUDEBOX_BINARY
 # (install a ready file), CLAUDEBOX_NO_SETUP=1 (install only).
@@ -70,5 +70,5 @@
     Write-Host ([char]0x2713 + ' ' + (T '{{claudebox установлен:}}') + " $ver, $exe") -ForegroundColor Green
     if ($env:CLAUDEBOX_NO_SETUP -eq '1') { return }
     Write-Host ''
-    & $exe setup
+    & $exe
 }

@@ -8,10 +8,12 @@ import "strings"
 // инструкции курса без ссылки.
 var CourseGuide = ""
 
-// courseGuideNote — «как оплатить — в инструкции курса[: ссылка]».
-func courseGuideNote(what string) string {
+// CourseGuideNote — «как оплатить — в инструкции курса[: ссылка]».
+func CourseGuideNote(what string) string {
 	if u := strings.TrimSpace(CourseGuide); u != "" {
 		return what + " — в инструкции курса: " + u
 	}
 	return what + " — в инструкции курса"
 }
+
+func courseGuideNote(what string) string { return CourseGuideNote(what) }

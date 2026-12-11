@@ -14,6 +14,7 @@
 #   CLAUDEBOX_SSH_PORT      — порт SSH, по которому зашёл claudebox
 #   CLAUDEBOX_BROWSER_IMAGE — образ браузера на сервере
 #   CLAUDEBOX_SKIP_BROWSER  — 1: не скачивать образ браузера (живые тесты)
+#   CLAUDEBOX_MODE          — browser: только браузер (без Node.js и лишних пакетов)
 
 claudebox_setup() {
 	set -euo pipefail
@@ -25,6 +26,7 @@ claudebox_setup() {
 	STATE=/etc/claudebox
 	SSH_PORT="${CLAUDEBOX_SSH_PORT:-22}"
 	IMAGE="${CLAUDEBOX_BROWSER_IMAGE:-lscr.io/linuxserver/chromium:latest}"
+	MODE="${CLAUDEBOX_MODE:-full}"
 	ev "begin"
 
 	# --- 1. Система: до любых изменений -------------------------------------
@@ -101,7 +103,12 @@ claudebox_setup() {
 	ev "step packages"
 	# Прежний запуск мог оборваться посреди dpkg — доводим его до конца.
 	dpkg --configure -a >/dev/null 2>&1 || true
-	local pkgs="git tmux curl ca-certificates gnupg ffmpeg python3 python3-pip python3-venv build-essential ufw unzip jq rsync locales"
+	local pkgs
+	if [ "$MODE" = browser ]; then
+		pkgs="curl ca-certificates gnupg python3 ufw"
+	else
+		pkgs="git tmux curl ca-certificates gnupg ffmpeg python3 python3-pip python3-venv build-essential ufw unzip jq rsync locales"
+	fi
 	local missing=""
 	local p
 	for p in $pkgs; do
@@ -124,9 +131,13 @@ claudebox_setup() {
 		local cand
 		cand="$(apt-cache policy docker.io 2>/dev/null | awk '/Candidate:/ {print $2}' | sed 's/^[0-9]*://' | cut -d. -f1)"
 		if [ -n "$cand" ] && [ "$cand" != "(none)" ] && [ "${cand:-0}" -ge 24 ] 2>/dev/null; then
-			local compose=docker-compose
-			if apt-cache show docker-compose-v2 >/dev/null 2>&1; then compose=docker-compose-v2; fi
-			"${APT[@]}" install --no-install-recommends docker.io "$compose"
+			if [ "$MODE" = browser ]; then
+				"${APT[@]}" install --no-install-recommends docker.io
+			else
+				local compose=docker-compose
+				if apt-cache show docker-compose-v2 >/dev/null 2>&1; then compose=docker-compose-v2; fi
+				"${APT[@]}" install --no-install-recommends docker.io "$compose"
+			fi
 		else
 			local codename
 			codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
@@ -136,30 +147,36 @@ claudebox_setup() {
 			printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
 				"$(dpkg --print-architecture)" "$os_id" "$codename" >/etc/apt/sources.list.d/docker.list
 			"${APT[@]}" update
-			"${APT[@]}" install --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+			if [ "$MODE" = browser ]; then
+				"${APT[@]}" install --no-install-recommends docker-ce docker-ce-cli containerd.io
+			else
+				"${APT[@]}" install --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+			fi
 		fi
-	elif ! docker compose version >/dev/null 2>&1 && ! command -v docker-compose >/dev/null 2>&1; then
+	elif [ "$MODE" != browser ] && ! docker compose version >/dev/null 2>&1 && ! command -v docker-compose >/dev/null 2>&1; then
 		"${APT[@]}" install --no-install-recommends docker-compose-v2 ||
 			"${APT[@]}" install --no-install-recommends docker-compose-plugin ||
 			"${APT[@]}" install --no-install-recommends docker-compose || true
 	fi
 	systemctl enable --now docker >/dev/null 2>&1 || systemctl start docker || true
 
-	ev "step node"
-	local node_major=0
-	if command -v node >/dev/null 2>&1; then
-		node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
-	fi
-	if [ "$node_major" -lt 20 ]; then
-		curl -fsSL https://deb.nodesource.com/setup_lts.x -o /tmp/claudebox-nodesource.sh
-		bash /tmp/claudebox-nodesource.sh
-		rm -f /tmp/claudebox-nodesource.sh
-		"${APT[@]}" install nodejs
-	fi
+	if [ "$MODE" != browser ]; then
+		ev "step node"
+		local node_major=0
+		if command -v node >/dev/null 2>&1; then
+			node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+		fi
+		if [ "$node_major" -lt 20 ]; then
+			curl -fsSL https://deb.nodesource.com/setup_lts.x -o /tmp/claudebox-nodesource.sh
+			bash /tmp/claudebox-nodesource.sh
+			rm -f /tmp/claudebox-nodesource.sh
+			"${APT[@]}" install nodejs
+		fi
 
-	# Язык системы — UTF-8: tmux и Claude рисуют русские буквы и рамки.
-	if ! grep -qs '^LANG=' /etc/default/locale; then
-		update-locale LANG=C.UTF-8 >/dev/null 2>&1 || echo 'LANG=C.UTF-8' >>/etc/default/locale
+		# Язык системы — UTF-8: tmux и Claude рисуют русские буквы и рамки.
+		if ! grep -qs '^LANG=' /etc/default/locale; then
+			update-locale LANG=C.UTF-8 >/dev/null 2>&1 || echo 'LANG=C.UTF-8' >>/etc/default/locale
+		fi
 	fi
 
 	# --- 4. Подкачка ----------------------------------------------------------
@@ -168,7 +185,11 @@ claudebox_setup() {
 		local swap_gb=4
 		local free_gb
 		free_gb="$(df -Pk / | awk 'NR==2 {print int($4/1024/1024)}')"
-		if [ "$free_gb" -lt 20 ]; then swap_gb=2; fi
+		if [ "$free_gb" -lt 8 ]; then
+			swap_gb=1
+		elif [ "$free_gb" -lt 20 ]; then
+			swap_gb=2
+		fi
 		if [ ! -f /swapfile ]; then
 			fallocate -l "${swap_gb}G" /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=$((swap_gb * 1024)) status=none
 			chmod 600 /swapfile
@@ -225,7 +246,7 @@ claudebox_setup() {
 
 	# Claude Code ставится от имени dev в ~/.local/bin; ссылка делает его
 	# доступным и в командах без входа в оболочку.
-	if [ ! -e /usr/local/bin/claude ] || [ -L /usr/local/bin/claude ]; then
+	if [ "$MODE" != browser ] && { [ ! -e /usr/local/bin/claude ] || [ -L /usr/local/bin/claude ]; }; then
 		ln -sfn "$devhome/.local/bin/claude" /usr/local/bin/claude
 	fi
 

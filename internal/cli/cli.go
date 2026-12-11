@@ -67,6 +67,8 @@ func Run(args []string, env ops.Env) int {
 	}
 	name, rest := args[0], args[1:]
 	switch name {
+	case "account":
+		return a.exit(a.cmdAccount(ctx, rest))
 	case "setup":
 		return a.exit(a.cmdSetup(ctx, rest))
 	case "help", "-h", "--help":
@@ -91,7 +93,8 @@ func (a *app) usage() {
 	t.Println("claudebox — свой зарубежный сервер для Claude Code.")
 	t.Println()
 	t.Println("Без аргументов — меню стрелками. Команды:")
-	t.Printf("  %-44s %s\n", "claudebox setup [адрес]", "установка и повторная настройка сервера")
+	t.Printf("  %-44s %s\n", "claudebox account [адрес]", "только браузер на сервере для создания аккаунта Claude")
+	t.Printf("  %-44s %s\n", "claudebox setup [адрес]", "полное развертывание и повторная настройка сервера")
 	for _, c := range commands {
 		t.Printf("  %-44s %s\n", strings.TrimSpace("claudebox "+c.name+" "+c.args), c.help)
 	}
@@ -133,16 +136,13 @@ func (a *app) printErr(err error) {
 	t.Fail(err.Error())
 }
 
-// menu — меню стрелками со строкой о сервере сверху.
+// menu — выбор режима до полного развертывания или меню стрелками со строкой
+// о сервере сверху.
 func (a *app) menu(ctx context.Context) error {
 	t := a.t
 	cfg, _ := a.ops.Store.Load()
-	if cfg.Addr == "" {
-		t.Println("claudebox ещё не настроен на этом компьютере.")
-		if !t.Confirm("Настроить сервер сейчас?", true) {
-			return nil
-		}
-		return a.cmdSetup(ctx, nil)
+	if !cfg.SetupDone || cfg.Addr == "" {
+		return a.chooseStartMode(ctx)
 	}
 	t.Println(t.c(cDim, "Подключаюсь к серверу…"))
 	h := a.ops.Status(ctx)
@@ -199,4 +199,28 @@ func (a *app) headerLine(h ops.Header) string {
 		parts = append(parts, "аккаунт: "+h.Account)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// chooseStartMode — выбор при запуске, пока полное развертывание не выполнено:
+// только браузер для создания аккаунта Claude или полное развертывание.
+func (a *app) chooseStartMode(ctx context.Context) error {
+	t := a.t
+	header := []string{
+		t.c(cBold, "claudebox — свой зарубежный сервер для Claude Code"),
+		"",
+		"Выбери режим:",
+	}
+	opts := []string{
+		"Создание аккаунта — только браузер на сервере, чтобы создать и оплатить аккаунт Claude",
+		"Полное развертывание — рабочее место с Claude Code, проектами и VS Code",
+	}
+	idx, ok, err := t.Choose(header, opts, 0, "↑↓ — выбрать, Enter — выполнить, q — выйти")
+	if err != nil || !ok {
+		return err
+	}
+	t.Println()
+	if idx == 0 {
+		return a.cmdAccount(ctx, nil)
+	}
+	return a.cmdSetup(ctx, nil)
 }

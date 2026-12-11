@@ -294,6 +294,10 @@ func AccountSuffix(email string) string {
 // компьютера и ждём, пока его добавят. primary — вход по паролю root на
 // сервер, который claudebox ещё не настраивал (первый компьютер).
 func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key, cfg *config.Config, ui SetupUI) (server.Server, bool, error) {
+	return o.connectForSetupCmd(ctx, addr, key, cfg, ui, "setup")
+}
+
+func (o *Ops) connectForSetupCmd(ctx context.Context, addr string, key sshkeys.Key, cfg *config.Config, ui SetupUI, cmdName string) (server.Server, bool, error) {
 	hostKey := savedHostKey(cfg.HostKey)
 	seen := func(k ssh.PublicKey) {
 		if hostKey == nil {
@@ -349,7 +353,7 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 		return nil, false, explainDial(addr, err)
 	}
 	if auth.PasswordOffered {
-		return nil, false, problem("Пароль не подошёл", "проверь пароль root в письме провайдера (его можно сбросить в панели провайдера) и запусти "+Cmd("setup")+" ещё раз", err)
+		return nil, false, problem("Пароль не подошёл", "проверь пароль root в письме провайдера (его можно сбросить в панели провайдера) и запусти "+Cmd(cmdName)+" ещё раз", err)
 	}
 
 	// Сервер пароль не принимает — он уже настроен. Новый компьютер
@@ -367,7 +371,7 @@ func (o *Ops) connectForSetup(ctx context.Context, addr string, key sshkeys.Key,
 			if ctx.Err() != nil {
 				return nil, false, ctx.Err()
 			}
-			return nil, false, &Problem{What: "Подключение нового компьютера отменено", Do: "когда ключ будет добавлен, запусти " + Cmd("setup") + " ещё раз"}
+			return nil, false, &Problem{What: "Подключение нового компьютера отменено", Do: "когда ключ будет добавлен, запусти " + Cmd(cmdName) + " ещё раз"}
 		case <-t.C:
 		}
 		srv, err := dial("dev", "", true)
@@ -471,10 +475,20 @@ printf 'id=%s\nver=%s\npretty=%s\narch=%s\n' "${ID:-}" "${VERSION_ID:-}" "${PRET
 // runServerScript выполняет скрипт настройки сервера от root и показывает
 // его ход. Возвращает домашнюю папку dev.
 func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr string, key sshkeys.Key, ui SetupUI, logf *os.File) (string, error) {
+	return o.runServerScriptMode(ctx, conn, addr, key, ui, logf, false)
+}
+
+func (o *Ops) runServerScriptMode(ctx context.Context, conn server.Server, addr string, key sshkeys.Key, ui SetupUI, logf *os.File, browserOnly bool) (string, error) {
 	_, port, _ := net.SplitHostPort(addr)
 	env := map[string]string{
 		"CLAUDEBOX_PUBKEY":   key.Public,
 		"CLAUDEBOX_SSH_PORT": port,
+	}
+	if browserOnly {
+		env["CLAUDEBOX_MODE"] = "browser"
+	}
+	if img := strings.TrimSpace(os.Getenv("CLAUDEBOX_BROWSER_IMAGE")); img != "" {
+		env["CLAUDEBOX_BROWSER_IMAGE"] = img
 	}
 	if os.Getenv("CLAUDEBOX_SKIP_BROWSER") == "1" {
 		env["CLAUDEBOX_SKIP_BROWSER"] = "1"
@@ -491,6 +505,9 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 		"browser-image":   "скачиваю браузер для сервера (около 1–2 ГБ)",
 		"wait-previous":   "на сервере ещё идёт прежняя настройка — жду её",
 	}
+	if browserOnly {
+		stepNotes["packages"] = "проверяю базовые пакеты"
+	}
 	ev := &events{
 		log: func(l string) { fmt.Fprintln(logf, l) },
 		on: func(name, arg string) {
@@ -501,7 +518,11 @@ func (o *Ops) runServerScript(ctx context.Context, conn server.Server, addr stri
 			case "unsupported-arch":
 				unsupportedArch = arg
 			case "facts":
-				warnFacts(ui, arg)
+				if browserOnly {
+					warnBrowserFacts(ui, arg)
+				} else {
+					warnFacts(ui, arg)
+				}
 			case "step":
 				if n, ok := stepNotes[arg]; ok {
 					ui.Note(n)

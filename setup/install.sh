@@ -4,8 +4,8 @@
 #   curl -fsSL https://github.com/XoDefender/claudebox/releases/latest/download/install.sh | sh
 #
 # Кладёт программу в ~/.local/bin (прав администратора не нужно), добавляет
-# эту папку в PATH пользователя и сразу запускает настройку сервера. Повторный
-# запуск команды обновляет программу.
+# эту папку в PATH пользователя и сразу запускает claudebox (выбор режима или
+# меню). Повторный запуск команды обновляет программу.
 #
 # Весь скрипт — одна функция, вызываемая в последней строке: оборванная
 # загрузка не выполнится наполовину.
@@ -68,11 +68,11 @@ claudebox_install() {
 		return 0
 	fi
 	if ! (: </dev/tty) 2>/dev/null; then
-		say "Запусти настройку в Терминале: $dir/claudebox setup"
+		say "Запусти в Терминале: $dir/claudebox"
 		return 0
 	fi
 	say ""
-	exec "$dir/claudebox" setup </dev/tty
+	exec "$dir/claudebox" </dev/tty
 }
 
 claudebox_install "$@"

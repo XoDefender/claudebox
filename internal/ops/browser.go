@@ -53,6 +53,7 @@ func OpenTunnel(ctx context.Context, srv server.Server, remote string, preferPor
 			if err != nil {
 				return
 			}
+			t.wg.Add(1)
 			go t.forward(tctx, srv, remote, c)
 		}
 	}()
@@ -62,6 +63,10 @@ func OpenTunnel(ctx context.Context, srv server.Server, remote string, preferPor
 // forward ведёт одно соединение вкладки к серверу. Начало запроса смотрится,
 // чтобы отличить соединение просмотра (WebSocket) от загрузки страницы.
 func (t *Tunnel) forward(ctx context.Context, srv server.Server, remote string, c net.Conn) {
+	defer t.wg.Done()
+	stopC := context.AfterFunc(ctx, func() { c.Close() })
+	defer stopC()
+
 	head := make([]byte, 4096)
 	n, err := c.Read(head)
 	if err != nil {
@@ -73,6 +78,8 @@ func (t *Tunnel) forward(ctx context.Context, srv server.Server, remote string, 
 		c.Close()
 		return
 	}
+	stopRC := context.AfterFunc(ctx, func() { rc.Close() })
+	defer stopRC()
 	if _, err := rc.Write(head[:n]); err != nil {
 		c.Close()
 		rc.Close()

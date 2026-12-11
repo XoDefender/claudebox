@@ -38,16 +38,26 @@ func (u uiAdapter) Progress(label string, done, total int64) {
 	u.a.t.Progress(label, done, total, ops.FormatBytes)
 }
 
-// setupUI — вопросы установки.
-type setupUI struct{ uiAdapter }
+// setupUI — вопросы установки и режима создания аккаунта.
+type setupUI struct {
+	uiAdapter
+	cmd string // "setup" или "account" — для подсказок в ошибках
+}
+
+func (u setupUI) cmdName() string {
+	if u.cmd == "" {
+		return "setup"
+	}
+	return u.cmd
+}
 
 func (u setupUI) AskPassword(host string) (string, error) {
 	pw, err := u.a.t.ReadPassword("  Пароль root сервера " + host + " из письма провайдера (при вводе не отображается): ")
 	if errors.Is(err, ErrNoTTY) {
-		return "", &ops.Problem{What: "Пароль root вводит сам ученик", Do: "запусти " + ops.Cmd("setup") + " в окне терминала (на Windows — PowerShell) и введи пароль там"}
+		return "", &ops.Problem{What: "Пароль root вводит сам ученик", Do: "запусти " + ops.Cmd(u.cmdName()) + " в окне терминала (на Windows — PowerShell) и введи пароль там"}
 	}
 	if err == nil && pw == "" {
-		return "", &ops.Problem{What: "Пароль не введён", Do: "запусти " + ops.Cmd("setup") + " ещё раз и введи пароль root из письма провайдера"}
+		return "", &ops.Problem{What: "Пароль не введён", Do: "запусти " + ops.Cmd(u.cmdName()) + " ещё раз и введи пароль root из письма провайдера"}
 	}
 	return pw, err
 }
@@ -70,7 +80,9 @@ func (u setupUI) Interruptible(ctx context.Context) (context.Context, context.Ca
 	return u.a.sig.Scope(ctx)
 }
 
-func (a *app) cmdSetup(ctx context.Context, args []string) error {
+// resolveAddr берёт адрес сервера из аргументов, CLAUDEBOX_HOST, сохранённых
+// настроек или спрашивает в терминале.
+func (a *app) resolveAddr(args []string, cmdName string) (string, error) {
 	t := a.t
 	addr := ""
 	for i := 0; i < len(args); i++ {
@@ -86,17 +98,16 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	t.Println(t.c(cBold, "claudebox — сервер для Claude Code"))
 	cfg, _ := a.ops.Store.Load()
 	if addr == "" {
 		addr = os.Getenv("CLAUDEBOX_HOST")
 	}
 	if addr == "" && !t.tty && cfg.Addr != "" {
-		addr = cfg.Addr // повторная настройка без терминала — тот же сервер
+		addr = cfg.Addr // повторный запуск без терминала — тот же сервер
 	}
 	if addr == "" {
 		if !t.tty {
-			return &ops.Problem{What: "Не указан адрес сервера", Do: ops.Cmd("setup") + " <адрес из письма провайдера>"}
+			return "", &ops.Problem{What: "Не указан адрес сервера", Do: ops.Cmd(cmdName) + " <адрес из письма провайдера>"}
 		}
 		prompt := "Адрес сервера из письма провайдера (например, 203.0.113.10): "
 		if cfg.Addr != "" {
@@ -105,7 +116,7 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 		for addr == "" {
 			s, err := t.ReadLine(prompt)
 			if err != nil {
-				return err
+				return "", err
 			}
 			if s == "" && cfg.Addr != "" {
 				s = cfg.Addr
@@ -117,7 +128,85 @@ func (a *app) cmdSetup(ctx context.Context, args []string) error {
 			addr = s
 		}
 	}
-	res, err := a.ops.Setup(ctx, addr, setupUI{uiAdapter{a}})
+	return addr, nil
+}
+
+func (a *app) cmdAccount(ctx context.Context, args []string) error {
+	t := a.t
+	t.Println(t.c(cBold, "claudebox — создание аккаунта Claude (браузер на сервере)"))
+	addr, err := a.resolveAddr(args, "account")
+	if err != nil {
+		return err
+	}
+	bs, err := a.ops.PrepareBrowserServer(ctx, addr, setupUI{uiAdapter: uiAdapter{a}, cmd: "account"})
+	if err != nil {
+		return err
+	}
+	defer bs.Close()
+
+	sctx, done := a.sig.Scope(ctx)
+	defer done()
+	b, reach, err := a.ops.OpenAccountBrowser(sctx, bs, uiAdapter{a})
+	if err != nil {
+		if sctx.Err() != nil && ctx.Err() == nil {
+			return &ops.Problem{What: "Запуск браузера прерван", Do: "повторить: " + ops.Cmd("account")}
+		}
+		return err
+	}
+	stop := func() {
+		t.Note("Останавливаю браузер на сервере…")
+		if err := b.Close(); err != nil {
+			t.Warn("Браузер на сервере не остановился: " + err.Error())
+		} else {
+			t.OK("Браузер на сервере остановлен — память свободна, профиль с входом сохранён.")
+		}
+	}
+	if err := a.ops.Desktop.OpenURL(b.URL); err != nil {
+		t.Warn("Не удалось открыть вкладку — открой в браузере компьютера: " + b.URL)
+	}
+	t.Println()
+	t.OK("Браузер сервера открыт: " + t.c(cBold, b.URL))
+	countryNote := "Сайты видят адрес и страну сервера"
+	if reach.Country != "" {
+		countryNote = "Сайты видят адрес и страну сервера (" + reach.Country + ")"
+	}
+	t.Note(countryNote + ". Во вкладке открыт claude.ai (" + ops.CourseGuideNote("как зарегистрироваться и оплатить") + ").")
+	t.Note("Когда остановишь программу, ссылка перестанет отвечать, а браузер на сервере остановится.")
+	if !t.tty {
+		t.Note("Браузер открыт; Ctrl+C — закрыть.")
+		<-sctx.Done()
+		stop()
+	} else {
+		keyCh := make(chan struct{})
+		go func() {
+			t.WaitKey("  Браузер открыт; Enter или Ctrl+C — закрыть ")
+			close(keyCh)
+		}()
+		select {
+		case <-keyCh:
+		case <-sctx.Done():
+			t.Restore()
+			t.Println()
+		}
+		stop()
+	}
+	t.Println()
+	t.Println("  Снова открыть браузер: " + t.c(cBold, ops.Cmd("account")))
+	t.Println("  Перейти к полному развертыванию: " + t.c(cBold, ops.Cmd("setup")))
+	if bs.LogPath != "" {
+		t.Println(t.c(cDim, "  Журнал настройки: "+bs.LogPath))
+	}
+	return nil
+}
+
+func (a *app) cmdSetup(ctx context.Context, args []string) error {
+	t := a.t
+	t.Println(t.c(cBold, "claudebox — сервер для Claude Code"))
+	addr, err := a.resolveAddr(args, "setup")
+	if err != nil {
+		return err
+	}
+	res, err := a.ops.Setup(ctx, addr, setupUI{uiAdapter: uiAdapter{a}, cmd: "setup"})
 	if err != nil {
 		return err
 	}
